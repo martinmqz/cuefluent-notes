@@ -1,9 +1,24 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { buildPackages, REFERENCES, defaultNpmCache } from '../../tools/packaging.mjs';
 
 export const TEST_NPM_CACHE = process.env.CUEFLUENT_TEST_NPM_CACHE ?? defaultNpmCache();
+const execute = promisify(execFile);
+
+/** Exercise the generated ZIP with an independent system reader. Windows
+ * ships bsdtar, but Git Bash can put a different tar first on PATH. */
+export async function extractZip(archive, destination) {
+  if (process.platform === 'win32') {
+    const tar = path.win32.join(process.env.SystemRoot, 'System32', 'tar.exe');
+    await execute(tar, ['-xf', path.basename(archive), '-C', destination], { cwd: path.dirname(archive) });
+  } else {
+    await execute('unzip', ['-q', archive, '-d', destination]);
+  }
+}
+
 export async function packageSource(t) {
   const repository = path.resolve(import.meta.dirname, '../..'), root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cue-copy-test-'))), source = path.join(root, 'source');
   t.after(() => fs.rm(root, { recursive: true, force: true }));
