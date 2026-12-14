@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { installPackage } from '../tools/install.mjs';
 import { verifyPackage } from '../tools/packaging.mjs';
-import { packageSource } from './fixtures/package-source.mjs';
+import { extractZip, packageSource } from './fixtures/package-source.mjs';
 
 const execute = promisify(execFile);
 const options = (fixture, item, name) => ({ sourceRoot: path.join(fixture.output, item.path), destination: path.join(fixture.root, name), expectedInventorySha256: item.inventorySha256 });
@@ -78,7 +78,7 @@ test('an interrupted copy preserves its incomplete directory and refuses destruc
 
 test('standalone companion archive verifies and copies with Node built-ins outside the source repository', async t => {
   const f = await packageSource(t), item = f.built.packages[1], archive = f.built.tools.find(file => file.path.endsWith('.zip')), extraction = path.join(f.root, 'companion'); await fs.mkdir(extraction);
-  await execute('unzip', ['-q', path.join(f.output, archive.path), '-d', extraction]);
+  await extractZip(path.join(f.output, archive.path), extraction);
   const tools = path.join(extraction, 'cuefluent-notes-tools'), source = path.join(f.output, item.path), destination = path.join(f.root, 'standalone');
   const check = await execute(process.execPath, [path.join(tools, 'packaging.mjs'), 'verify', source, '--expected-inventory-sha256', item.inventorySha256], { cwd: extraction, env: { ...process.env, NODE_PATH: '' } });
   assert.equal(JSON.parse(check.stdout).trustedInventoryVerified, true);

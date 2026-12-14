@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isMap, isSeq } from 'yaml';
+import { isMap } from 'yaml';
 import { fail } from '../core/errors.mjs';
 import { decodeNote, NOTE_PROFILE as P } from './profile.mjs';
-import { editMetadata, inspectMetadata, lineStarts, serializeSources, validateDocumentSources, validateMetadata } from './metadata.mjs';
+import { SOURCE_SLOTS, editMetadata, editSourceNodes, inspectMetadata, lineStarts, packSources, serializeSources, validateDocumentSources, validateMetadata } from './metadata.mjs';
 import { inlineText, matchAliasComment, normalizedText, parseAliasValues, parseMarkdown } from './markdown.mjs';
 import { validateNote } from './validate.mjs';
 
@@ -11,7 +11,7 @@ import { validateNote } from './validate.mjs';
  * content or a free-form metadata patch. The candidate is a pure function of the
  * original bytes and the operations, so a preview and the repair that follows it
  * construct the same bytes. */
-export const REPAIR_LIMITS = Object.freeze({ operations: 256, aliasLength: 256, selectorLength: P.lineBytes });
+export const REPAIR_LIMITS = Object.freeze({ operations: 256, aliasLength: 256, selectorLength: P.lineBytes, sources: SOURCE_SLOTS });
 /** Header fields a repair may remove when each is named. */
 export const REPAIR_FIELDS = Object.freeze(['type', 'context', 'series', 'sprint', 'period']);
 export const REPAIR_HASH_FIELDS = Object.freeze(['source_hash', 'hash']);
@@ -53,8 +53,8 @@ export function validateRepairOperations(input) {
       if (operation.fields.some(field => !REPAIR_FIELDS.includes(field)) || new Set(operation.fields).size !== operation.fields.length) argument();
     }
     if (keys.includes('sources')) {
-      operation.sources = [...list(item.sources, P.metadataItems)];
-      if (operation.sources.some(index => !Number.isSafeInteger(index) || index < 0 || index >= P.metadataItems) || new Set(operation.sources).size !== operation.sources.length) argument();
+      operation.sources = [...list(item.sources, REPAIR_LIMITS.sources)];
+      if (operation.sources.some(index => !Number.isSafeInteger(index) || index < 0 || index >= REPAIR_LIMITS.sources) || new Set(operation.sources).size !== operation.sources.length) argument();
     }
     if (item.op === 'replace-sources') {
       // The replacement is held to what a newly supplied source may be.
@@ -104,7 +104,7 @@ function planSources(operations, sources) {
     }
   }
   // Each slot is a kept source, with the hash keys to drop from it, or a replacement.
-  const slots = [];
+  const slots = [], seen = new Set();
   sources.forEach((source, index) => {
     const action = actions.get(index);
     if (action?.remove) return;
@@ -117,7 +117,8 @@ function planSources(operations, sources) {
     }
     // Exact duplicates collapse onto the first; the same reference with other
     // details is two claims, which only a selected operation can settle.
-    if (!slots.some(item => same(item.value, slot.value))) slots.push(slot);
+    const key = serializeSources(slot.value);
+    if (!seen.has(key)) { seen.add(key); slots.push(slot); }
   });
   return slots;
 }
@@ -136,7 +137,8 @@ function repairHeader(metadata, operations) {
   const resourced = slots.length !== sources.length || slots.some((slot, index) => slot.value !== sources[index]);
   if (resourced) { if (slots.length) expected.sources = slots.map(slot => slot.value); else delete expected.sources; }
   if (isDeepStrictEqual(expected, value)) return metadata.raw;
-  try { validateMetadata(expected); }
+  const stored = packSources(expected);
+  try { validateMetadata(stored, 'NOTE_REPAIR_LAYOUT'); }
   catch (error) {
     if (error.code !== 'NOTE_METADATA_INVALID') throw error;
     fail('REPAIR_SOURCE_CONFLICT', 'The remaining sources would share one identity with different details. Select which to keep, replace or remove.');
@@ -144,18 +146,13 @@ function repairHeader(metadata, operations) {
   return editMetadata(metadata.raw, (document, sourceNode) => {
     for (const field of fields) document.delete(field);
     if (contentHash) { document.deleteIn(['generation', 'content_hash']); if (!Object.hasOwn(expected, 'generation')) document.delete('generation'); }
-    const sequence = document.get('sources', true);
-    if (resourced && isSeq(sequence)) {
-      const items = sequence.items;
-      sequence.items = slots.map(slot => {
-        const item = items[slot.index];
-        if (!slot.replacement) { for (const key of slot.drop) if (isMap(item)) item.delete(key); return item; }
-        // A replacement takes the layout of the earliest entry it replaces.
-        return sourceNode(slot.value, item);
-      });
-      if (!slots.length) document.delete('sources');
-    }
-    return expected;
+    if (resourced) editSourceNodes(document, items => slots.map(slot => {
+      const item = items[slot.index];
+      if (!slot.replacement) { for (const key of slot.drop) if (isMap(item)) item.delete(key); return item; }
+      // A replacement takes the layout of the earliest entry it replaces.
+      return sourceNode(slot.value, item);
+    }));
+    return stored;
   });
 }
 
@@ -245,6 +242,9 @@ function checkRepairScope(originalInput, candidateInput, inspectedBefore) {
   const { content_hash: _hash, ...generation } = old.generation ?? {};
   if (!isDeepStrictEqual(next.generation ?? {}, generation) && !isDeepStrictEqual(next.generation, old.generation)) violation();
   const sources = old.sources ?? [];
+  // A replacement consumes at least one existing slot. Only an ordinary
+  // update may append a citation, including one that opens a new page.
+  if ((next.sources?.length ?? 0) > sources.length) violation();
   let cursor = -1;
   for (const source of next.sources ?? []) {
     // Newly supplied descriptors may replace any selected slot. Historical-only
@@ -262,10 +262,14 @@ function checkRepairScope(originalInput, candidateInput, inspectedBefore) {
  * matches are reserved first, then hash-stripped ones, so a replacement is never
  * listed as the original of a later kept source. The scope check matches in order. */
 function matchSources(before, after) {
-  const used = new Set(), matches = [];
-  for (const equal of [same, withoutHashes]) after.forEach((source, index) => {
+  // Exact descriptors are unique across all pages. Index them once instead
+  // of reserializing every removed source for each surviving citation.
+  const positions = new Map(before.map((source, index) => [serializeSources(source), index]));
+  const matches = after.map(source => positions.get(serializeSources(source)));
+  const used = new Set(matches);
+  after.forEach((source, index) => {
     if (matches[index] !== undefined) return;
-    const at = before.findIndex((item, position) => !used.has(position) && equal(item, source));
+    const at = before.findIndex((item, position) => !used.has(position) && withoutHashes(item, source));
     if (at >= 0) { matches[index] = at; used.add(at); }
   });
   return matches;

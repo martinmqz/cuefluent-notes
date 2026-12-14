@@ -30,7 +30,8 @@ maintainer actions.
 ## Local verification and fresh builds
 
 Use Node **26.12.1** or a newer supported Node 26 patch. Full maintenance checks
-also require npm, Git, Bash, `tar`, and `unzip`. PowerShell users can invoke
+also require npm, Git, Bash and `tar`. ZIP tests use the Windows system
+`tar.exe` on Windows and `unzip` on macOS and Linux. PowerShell users can invoke
 `npm.cmd` when required by their shell policy.
 
 ```sh

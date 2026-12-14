@@ -9,7 +9,7 @@ import { createRun, isRepairRun, runKind, validateRun } from '../../src/core/run
 import { REPAIR_CURSOR_PATTERN } from '../../src/core/entry-contract.mjs';
 import { initializeStore, readSettings, updateSettings, withProject } from '../../src/storage/store.mjs';
 import { hashBytes, readJSON, writeJSON } from '../../src/storage/files.mjs';
-import { NOTE_PROFILE, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, serializeRepair } from '../../src/notes/index.mjs';
+import { NOTE_PROFILE, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, preserveMetadata, serializeRepair } from '../../src/notes/index.mjs';
 import { createDirectNoteTools } from '../../src/control/direct-notes.mjs';
 import { previewRepair, repairNotes, REPAIR_BATCH } from '../../src/control/repair.mjs';
 import { REVIEW_PAGE_BYTES } from '../../src/control/review.mjs';
@@ -213,14 +213,17 @@ test('review mode retains the batch for Save, Discard or Keep pending, and shows
 
 test('a reviewed change list that exceeds one page is followed with its cursor, like the preview', async t => {
   const f = await fixture(t, { saving: 'review', notes: [] }), wide = `a "quoted" réference ${'é"'.repeat(80)}`;
-  const sources = Array.from({ length: 110 }, (_, index) => ({ type: 'document', ref: `${index} ${wide}` })), original = note('wide', { sources });
+  const sources = Array.from({ length: 130 }, (_, index) => ({ type: 'document', ref: `${index} ${wide}` }));
+  const original = preserveMetadata(note('wide', { sources: sources.slice(0, 128) }), body('wide'), { sources: sources.slice(128) }).bytes;
   await fs.writeFile(f.file('wide'), original);
   const repairs = [{ target: 'wide.md', operations: [{ op: 'remove-sources', sources: sources.map((_, index) => index) }] }], requestId = randomUUID();
   const pages = await paged(await f.repair(repairs, (await f.preview(repairs)).proposal, requestId), next => f.call('cuefluent_review_note', { runId: requestId, ...next }));
   assert.ok(pages.length > 1);
   for (const page of pages) { assert.ok(Buffer.byteLength(JSON.stringify(page)) <= REVIEW_PAGE_BYTES); assert.equal(page.revision, pages[0].revision); }
   assert.deepEqual(pages[0].next.part, 'changes');
-  assert.equal(pages.flatMap(page => page.drafts).map(item => item.changes).join(''), serializeRepair(describeRepair(original, constructRepair(original, repairs[0].operations).bytes)));
+  const changes = pages.flatMap(page => page.drafts).map(item => item.changes).join('');
+  assert.equal(changes, serializeRepair(describeRepair(original, constructRepair(original, repairs[0].operations).bytes)));
+  assert.deepEqual(JSON.parse(changes).sources.removed, sources.map((source, index) => ({ index, source })));
   await code('REVIEW_ARGUMENT', () => f.call('cuefluent_review_note', { runId: requestId, part: 'sources' }));
 });
 

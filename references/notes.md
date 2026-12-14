@@ -174,8 +174,22 @@ from the same citation without it.
 Source-only additions are changes and follow the configured review/save mode.
 An unchanged source set leaves the note unchanged, and `NOTE_SOURCE_ARGUMENT`
 also reports a request that adds a source while declaring the note unchanged.
-Stored metadata remains bounded to 128 sources and 64 KiB; `NOTE_SOURCE_LIMIT`
-identifies capacity exhaustion. Preserve the note and input on a refusal. Do not prune
+
+Supply up to 128 sources per call. On updates, send only the additions.
+The writer keeps the first 128 in `sources` and continues in `cuefluent_source_pages_v1`,
+a schema-1 extension in the same header. It contains ordered lists of up to 128
+sources each. Every list except the last is full. The writer checks citation
+identity across all lists. Review, checks and repairs see one ordered list,
+with indexes starting at zero and continuing across page boundaries.
+
+Older versions through 0.24.0 see only the first list as citations. Use a
+version that understands source pages on every machine that updates, reviews
+or repairs these notes. The Cuefluent app preserves the additional lists as
+extension data.
+
+`NOTE_SOURCE_LIMIT` reports an oversized submission or a header that would
+exceed 64 KiB or the [structural limits](limits.md#output-profile).
+Preserve the note and input on a refusal. Do not prune
 sources, omit intended citations, split notes or change identities to bypass a limit. Plain notes stay plain and
 unsupported headers stay intact: these tools refuse nonempty source additions
 to either (`NOTE_SOURCES_UNSUPPORTED`), rather than silently enriching or rewriting
@@ -313,8 +327,8 @@ did not have is named like its first. The project's
 metadata formatting preference plays no part, and a repair of aliases alone does
 not rewrite the header. Spacing in a header that was edited by hand may be
 normalized where it is rewritten. A repair that cannot be written in the existing
-layout, for instance because a YAML comment belongs to a removed entry or field,
-is refused.
+layout is refused. This includes removing a field with a YAML comment
+or moving an expanded source into a compact list as a page shrinks.
 
 A preview lists each selected note as one of:
 

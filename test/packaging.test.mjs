@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import MarkdownIt from 'markdown-it';
+import { extractZip } from './fixtures/package-source.mjs';
 import { buildPackages, verifyPackage, readProductionDependencies, readTar, tarArchive, zipArchive, packagePath, defaultNpmCache, REFERENCES, INVENTORY } from '../tools/packaging.mjs';
 
 const execute = promisify(execFile), repo = path.resolve(import.meta.dirname, '..');
@@ -156,9 +157,8 @@ test('standard tar and ZIP tools accept deterministic archives and extracted pac
   for (const archive of item.archives) {
     const file = path.posix.join('built', archive.path), directory = archive.path.endsWith('.zip') ? 'zip' : 'tar';
     const extraction = path.join(f.root, directory); await fs.mkdir(extraction);
-    // GNU tar treats a Windows drive colon as a remote archive. Both tools get
-    // portable relative paths within the same disposable fixture instead.
-    if (file.endsWith('.zip')) await execute('unzip', ['-q', file, '-d', directory], { cwd: f.root });
+    // Keep the tar.gz path relative because GNU tar treats a drive colon as a remote archive.
+    if (file.endsWith('.zip')) await extractZip(path.join(f.root, file), extraction);
     else await execute('tar', ['-xzf', file, '-C', directory], { cwd: f.root });
     const root = path.join(extraction, 'cuefluent-notes'); await verifyPackage(root, { expectedInventorySha256: item.inventorySha256 });
     assert.equal(JSON.parse((await execute(process.execPath, [path.join(root, 'src/cli.mjs'), '--help'], { cwd: extraction, env: { ...process.env, NODE_PATH: '' } })).stdout).label, 'detached');

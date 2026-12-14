@@ -802,11 +802,11 @@ for (const saving of ['auto', 'review']) {
     let body = content + line.repeat(Math.floor((DIRECT_NOTE_BYTES - Buffer.byteLength(content)) / Buffer.byteLength(line)));
     body += 'x'.repeat(DIRECT_NOTE_BYTES - Buffer.byteLength(body));
     assert.equal(Buffer.byteLength(body), 128 * 1024);
-    const sources = Array.from({ length: 80 }, (_, i) => ({ type: 'document', ref: `Synthetic sprint source ${i} ${'x'.repeat(580)}`, locator: `Section ${i}` }));
+    const sources = Array.from({ length: 128 }, (_, i) => ({ type: 'document', ref: `Synthetic sprint source ${i} ${'x'.repeat(335)}`, locator: `Section ${i}` }));
     const request = { ...f.request, content: body, sources };
     assert.ok(Buffer.byteLength(JSON.stringify(request)) > WORKSPACE_LIMITS.draftBytes);
     const target = path.join(f.notes, f.request.target);
-    async function saveReview(first, expectedBody) {
+    async function saveReview(first, expectedBody, expectedSources) {
       if (saving === 'auto') { assert.equal(first.state, 'saved'); return; }
       assert.equal(first.state, 'review'); assert.ok(first.next);
       let page = first, visible = '', sourceText = '', pages = 0;
@@ -825,13 +825,13 @@ for (const saving of ['auto', 'review']) {
         assert.notDeepEqual(page.next, cursor, 'Review cursor must advance');
       }
       assert.equal(page.next, null, 'Review must reach a final page');
-      assert.ok(pages >= 4); assert.equal(visible, expectedBody); assert.deepEqual(JSON.parse(sourceText), sources);
+      assert.ok(pages >= 4); assert.equal(visible, expectedBody); assert.deepEqual(JSON.parse(sourceText), expectedSources);
       const { run } = await inspectAttempt(f.store, 'demo');
       const retained = await readDraftArtifact(f.store.pin, run.artifacts, run.drafts[0].id);
       const saved = await native.call('cuefluent_save_note', { projectId: 'demo', runId: first.runId, revision: first.revision });
       assert.equal(saved.state, 'saved'); assert.deepEqual(await fs.readFile(target), retained);
     }
-    await saveReview(await native.call('cuefluent_create_note', request), body);
+    await saveReview(await native.call('cuefluent_create_note', request), body, sources);
     const original = await fs.readFile(target), metadata = inspectMetadata(original).value;
     assert.ok(original.length > 128 * 1024 && original.length <= 192 * 1024);
     let read = await native.call('cuefluent_read_note', { projectId: 'demo', target });
@@ -848,14 +848,15 @@ for (const saving of ['auto', 'review']) {
     assert.ok(readPages <= 6, 'A complete large-note read needs at most six bounded calls');
     assert.equal(readContent, original.toString());
     const updated = body.replace('small', 'brief');
-    const update = { ...request, requestId: randomUUID(), content: updated, expectedHash };
+    const transcript = { type: 'document', ref: 'Follow-up transcript' };
+    const update = { ...request, requestId: randomUUID(), content: updated, expectedHash, sources: [sources[0], transcript] };
     const proposed = await native.call('cuefluent_update_note', update);
     if (saving === 'review') assert.deepEqual(await fs.readFile(target), original);
-    await saveReview(proposed, updated);
+    await saveReview(proposed, updated, [...sources, transcript]);
     const revised = await fs.readFile(target), revisedMetadata = inspectMetadata(revised).value;
     assert.ok(revised.toString().endsWith(updated));
     assert.equal(revisedMetadata.id, metadata.id); assert.equal(revisedMetadata.created, metadata.created);
-    assert.deepEqual(revisedMetadata.sources, metadata.sources);
+    assert.deepEqual(revisedMetadata.sources, [...metadata.sources, transcript]);
     assert.equal((await native.call('cuefluent_update_note', update)).state, 'saved');
     assert.deepEqual(await fs.readFile(target), revised);
     const refusal = await native.call('cuefluent_update_note', { ...update, requestId: randomUUID(), expectedHash: hashBytes(revised), content: updated + 'x' });

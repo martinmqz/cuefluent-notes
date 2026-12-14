@@ -214,9 +214,12 @@ otherwise it arrives in bounded UTF-8 ranges. A requested range can be up to
 and JSON escaping. Queued processing has separate budgets: 8 KiB read ranges,
 64 KiB of cumulative tool responses and 128 KiB of cumulative draft submissions. A queued
 full-content replacement requires reading the whole original; exact edits can
-preserve unread content without resubmitting it. A note stores at most 128
-sources, and a newly supplied source locator is limited to 120 UTF-16 code units;
-see [source metadata](notes.md#source-metadata). A note check reads at most 1,024
+preserve unread content without resubmitting it. A submission accepts up to 128
+sources with locators of at most 120 UTF-16 code units. The writer can store
+more across updates using [source pages](notes.md#source-metadata). The whole
+header still has to fit 64 KiB, 4,096 nodes and depth 8, with at most 128
+entries per collection. The number of citations that fit depends on their
+fields and the rest of the header. A note check reads at most 1,024
 notes in at most 512 folders to a depth of 16 and covers at most 32 MiB of them;
 anything beyond that is reported as partial coverage. A file that cannot be read
 counts as a note, one that turns out not to be UTF-8 counts toward the bytes, and

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Document, parseDocument } from 'yaml';
 import { NOTE_PROFILE } from '../../src/notes/profile.mjs';
+import { validateNote } from '../../src/notes/validate.mjs';
 import { SOURCE_LOCATOR_LENGTH, createGeneratedNote, inspectMetadata, preserveMetadata, validateMetadata, validateDocumentSources, serializeSources } from '../../src/notes/metadata.mjs';
 
 const body = '# Synthetic topic\n\n## Decision\n\nUse the checked result.\n';
@@ -120,9 +121,6 @@ test('source additions cannot enrich plain or opaque notes, replace metadata, fa
   assert.throws(() => validateDocumentSources([Object.defineProperty({ ...source }, 'locator', { enumerable: true, get() { accessed = true; return 'unsafe'; } })]), { code: 'NOTE_SOURCE_ARGUMENT' });
   assert.equal(accessed, false);
   assert.throws(() => validateDocumentSources(Array(129).fill(source)), { code: 'NOTE_SOURCE_LIMIT' });
-  const many = Array.from({ length: 128 }, (_, i) => ({ ...source, ref: `Synthetic ${i}` }));
-  const original = createGeneratedNote(body, { ...options, metadata: { sources: many } });
-  assert.throws(() => preserveMetadata(original, body, { sources: [source] }), { code: 'NOTE_SOURCE_LIMIT' });
   const oversized = Array.from({ length: 40 }, (_, i) => ({ type: 'document', ref: `Synthetic ${i} ${'x'.repeat(2030)}` }));
   assert.throws(() => preserveMetadata(createGeneratedNote(body, options), body, { sources: oversized }), { code: 'NOTE_SOURCE_LIMIT' });
 });
@@ -178,11 +176,47 @@ test('document source arguments refuse every field outside the closed set and re
   assert.throws(() => preserveMetadata(malformed, body, { sources: [source] }), { code: 'NOTE_METADATA_INVALID' });
 });
 
-test('source capacity refuses additions specifically while retaining at-capacity recitations unchanged', () => {
+test('full source lists continue in bounded pages with one ordered set of citation identities', () => {
   const sources = Array.from({ length: NOTE_PROFILE.metadataItems }, (_, i) => ({ type: 'document', ref: `Synthetic source ${i}`, description: 'Retained' }));
-  const original = createGeneratedNote(body, { ...options, metadata: { sources } });
-  assert.ok(preserveMetadata(original, body, { sources: [{ type: 'document', ref: sources[0].ref }] }).bytes.equals(original));
-  assert.throws(() => preserveMetadata(original, body, { sources: [{ type: 'document', ref: 'One more' }] }), { code: 'NOTE_SOURCE_LIMIT' });
+  const recited = { type: 'document', ref: sources[0].ref };
+  const transcript = { type: 'document', ref: 'Transcript', locator: '12:30' };
+  const later = sources.map(({ ref }) => ({ type: 'document', ref, version: '2' }));
+  for (const expandedMetadata of [false, true]) {
+    const original = createGeneratedNote(body, { ...options, metadata: { sources, custom: { keep: true } }, expandedMetadata });
+    const first = preserveMetadata(original, body, { sources: [recited, transcript], expandedMetadata }).bytes;
+    assert.deepEqual(inspectMetadata(first).value.sources, [...sources, transcript]);
+    const next = preserveMetadata(first, body, { sources: later, expandedMetadata }).bytes;
+    const stored = metadataDocument(next).toJS();
+    assert.deepEqual(stored.sources, sources);
+    assert.deepEqual(stored.cuefluent_source_pages_v1, [[transcript, ...later.slice(0, 127)], [later[127]]]);
+    const value = inspectMetadata(next).value;
+    assert.deepEqual(value.sources, [...sources, transcript, ...later]);
+    assert.ok(Object.isFrozen(value.sources));
+    assert.deepEqual(value.custom, { keep: true });
+    assert.ok(preserveMetadata(next, body, { sources: [recited, transcript, later[127]] }).bytes.equals(next));
+    const altered = next.toString().replace('"Transcript"', '"Unrelated"');
+    assert.equal(inspectMetadata(altered).status, 'supported');
+    assert.ok(validateNote(altered, { existing: next }).diagnostics.some(item => item.code === 'metadata-sources-changed'));
+    assert.ok(validateNote(original, { existing: next }).diagnostics.some(item => item.code === 'metadata-sources-changed'));
+    assert.throws(() => preserveMetadata(next, body, { sources: later.slice(0, 30).map(({ ref }) => ({ type: 'document', ref: ref + 'x'.repeat(2000) })) }), { code: 'NOTE_SOURCE_LIMIT' });
+  }
+});
+
+test('malformed or conflicting source pages cannot hide citations or relax collection limits', () => {
+  const sources = Array.from({ length: 128 }, (_, i) => ({ type: 'document', ref: `File ${i}` }));
+  const extra = { type: 'document', ref: 'Extra' };
+  for (const fields of [{ sources: [...sources, extra] }, { custom: [...sources, extra] },
+    ...[null, [], [[]], [[null]], [[extra], [extra]], [[sources[0]]], [[{ type: 'document' }]], [[...sources, extra]]]
+      .map(cuefluent_source_pages_v1 => ({ sources, cuefluent_source_pages_v1 })),
+    { sources: [], cuefluent_source_pages_v1: [[extra]] }]) {
+    const original = metadata(JSON.stringify({ schema_version: 1, id: 'test', ...fields }));
+    assert.throws(() => validateMetadata({ schema_version: 1, id: 'test', ...fields }), { code: 'NOTE_METADATA_INVALID' });
+    assert.equal(inspectMetadata(original).status, 'invalid');
+    assert.throws(() => preserveMetadata(original, body, { sources: [extra] }), { code: 'NOTE_METADATA_INVALID' });
+  }
+});
+
+test('source capacity refuses additions specifically while retaining at-capacity recitations unchanged', () => {
   const detailed = (start, count) => Array.from({ length: count }, (_, index) => ({ type: 'document', ref: `Synthetic ${start + index}`,
     ...Object.fromEntries(Array.from({ length: 25 }, (_, key) => [`field_${key}`, 'retained'])) }));
   // A header already dense with stored fields has no structural room for more sources.

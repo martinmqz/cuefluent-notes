@@ -68,6 +68,7 @@ export function noteSourceIdentity(source) {
   return sourceIdentity(dataValue(source));
 }
 function sourceIdentity(source) {
+  requireValue(plain(source));
   let identity;
   if (source.type === 'session') {
     requireValue(['claude', 'codex'].includes(source.client) && typeof source.session_id === 'string' && idPattern.test(source.session_id) && typeof source.unit_id === 'string' && idPattern.test(source.unit_id) && typeof source.revision === 'string' && /^[a-f0-9]{64}$/.test(source.revision));
@@ -92,14 +93,60 @@ export const SOURCE_LOCATOR_LENGTH = 120;
 const localReference = /^(?:[\\/~]|[A-Za-z]:|file:)/i;
 /** Whether a source ref names a place on one machine instead of a portable reference. */
 export const isLocalSourceReference = ref => typeof ref === 'string' && localReference.test(ref);
-const checkedSources = new WeakSet();
+
+// Schema 1 bounds every collection, including unknown extension fields. Keep
+// the first list in its original location. Only the storage layer sees pages:
+// review, identity checks and repair indexes all use one ordered source list.
+const SOURCE_PAGES = 'cuefluent_source_pages_v1';
+// A document descriptor costs at least a mapping, two keys and two values.
+// This is a ceiling for indexes and comparisons, not a promise of capacity.
+export const SOURCE_SLOTS = Math.floor(P.metadataNodes / 5);
+
+function unpackSources(value) {
+  if (!Object.hasOwn(value, SOURCE_PAGES)) return value;
+  const { [SOURCE_PAGES]: pages, ...metadata } = value;
+  requireValue(Array.isArray(value.sources) && value.sources.length === P.metadataItems);
+  requireValue(Array.isArray(pages) && pages.length > 0);
+  pages.forEach((page, index) => requireValue(Array.isArray(page) && page.length > 0 &&
+    (index === pages.length - 1 || page.length === P.metadataItems)));
+  return Object.freeze({ ...metadata, sources: Object.freeze(value.sources.concat(...pages)) });
+}
+
+/** Encode a logical header assembled from already inspected data. */
+export function packSources(value) {
+  if (!value.sources || value.sources.length <= P.metadataItems) return value;
+  requireValue(!Object.hasOwn(value, SOURCE_PAGES));
+  const pages = [];
+  for (let i = P.metadataItems; i < value.sources.length; i += P.metadataItems) pages.push(value.sources.slice(i, i + P.metadataItems));
+  return { ...value, sources: value.sources.slice(0, P.metadataItems), [SOURCE_PAGES]: pages };
+}
+
+/** Modify the same YAML nodes across page boundaries so retained entries keep
+ * their comments, scalar spelling and collection style. */
+export function editSourceNodes(document, edit) {
+  const first = document.get('sources', true) ?? document.createNode([]);
+  const more = document.get(SOURCE_PAGES, true) ?? document.createNode([]);
+  const lists = [first, ...more.items];
+  const items = edit(lists.flatMap(list => list.items));
+  if (!items.length) { document.delete('sources'); document.delete(SOURCE_PAGES); return; }
+  const packed = packSources({ sources: items });
+  first.items = packed.sources;
+  if (!document.has('sources')) document.set('sources', first);
+  if (!packed[SOURCE_PAGES]) { document.delete(SOURCE_PAGES); return; }
+  more.items = packed[SOURCE_PAGES].map((page, index) => {
+    const list = more.items[index] ?? document.createNode([]);
+    list.items = page;
+    return list;
+  });
+  if (!document.has(SOURCE_PAGES)) document.set(SOURCE_PAGES, more);
+}
+
 /** The supplied sources a note does not already cite, in submission order. */
 function sourceAdditions(existing, supplied) {
   const identities = new Set(existing.map(sourceIdentity)), additions = [];
   for (const source of supplied) {
     const identity = sourceIdentity(source);
     if (identities.has(identity)) continue;
-    if (existing.length + additions.length === P.metadataItems) fail('NOTE_SOURCE_LIMIT', 'The note source limit is reached. Preserve the existing note and supplied sources: a save never prunes provenance or splits the note to fit. Only a metadata repair the user asks for can consolidate or remove selected sources.');
     identities.add(identity); additions.push(source);
   }
   return additions;
@@ -109,13 +156,15 @@ function sourceAdditions(existing, supplied) {
  * was, in order, followed only by newly submitted document sources. */
 export function isSourceAppend(previous, current) {
   try {
-    if (!Array.isArray(previous) || !Array.isArray(current) || current.length < previous.length || current.length > P.metadataItems) return false;
+    if (!Array.isArray(previous) || !Array.isArray(current) || current.length < previous.length ||
+        current.length > SOURCE_SLOTS || current.length - previous.length > P.metadataItems) return false;
     for (let index = 0; index < previous.length; index++) if (!isDeepStrictEqual(previous[index], current[index])) return false;
     const added = current.slice(previous.length);
     return validateDocumentSources(added).length === added.length;
   } catch { return false; }
 }
 
+const checkedSources = new WeakSet();
 /** Assistant-provided provenance is bounded descriptive document data, never
  * native session authority or replacement of writer-owned note metadata. Stored
  * metadata keeps the wider schema-1 source shape; only submissions are closed. */
@@ -155,8 +204,9 @@ export function serializeSources(value) {
   return JSON.stringify(value);
 }
 
+/** Validate the stored shape before joining source pages and checking identities. */
 export function validateMetadata(input, capacityCode = 'NOTE_METADATA_INVALID') {
-  const value = dataValue(input, false, capacityCode);
+  const value = unpackSources(dataValue(input, false, capacityCode));
   requireValue(value.schema_version === 1 && typeof value.id === 'string' && idPattern.test(value.id));
   const optional = (record, key, check) => { if (Object.hasOwn(record, key)) requireValue(check(record[key])); };
   optional(value, 'type', item => typeof item === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(item));
@@ -377,6 +427,10 @@ export function editMetadata(raw, edit) {
   const expected = validateMetadata(edit(document, (descriptor, replaced) => restyleSourceNode(replaced, descriptor)));
   const refuse = () => fail('NOTE_REPAIR_LAYOUT', 'The header cannot hold this repair in its existing layout. Preserve the note unchanged.');
   if (!isDeepStrictEqual(yamlComments(document), comments)) refuse();
+  // When a removal shifts entries between pages, YAML would silently render
+  // a block mapping in flow style if its new parent is a flow sequence.
+  const lists = [document.get('sources', true), ...(document.get(SOURCE_PAGES, true)?.items ?? [])];
+  if (lists.some(list => list?.flow && list.items.some(item => !item.flow))) refuse();
   const payload = payloadText(document, 'any').replace(/\n$/, '');
   const next = parts[1] + payload.replace(/\n/g, noteNewline(raw)) + parts[3], rendered = inspectMetadata(next);
   if (Buffer.byteLength(next) > P.metadataBytes || rendered.status !== 'supported' || rendered.raw !== next || !isDeepStrictEqual(rendered.value, expected)) refuse();
@@ -406,15 +460,12 @@ export function preserveMetadata(originalInput, proposedInput, { usefulChange, u
   if (before.status === 'supported') {
     const matched = block.exec(raw), { document } = parseYaml(matched[2]);
     if (sourcesChanged) {
-      if (!document.has('sources')) document.set('sources', document.createNode([]));
-      const sequence = document.get('sources', true);
-      // A sequence-end comment belongs with the original source set, not a
-      // newly appended source. Keep it before the first addition.
-      for (const source of additions) {
-        const node = quoteSourceStrings(document.createNode(source));
-        if (sequence.comment) { node.commentBefore = sequence.comment; sequence.comment = null; }
-        sequence.add(node);
-      }
+      const sequence = document.get(SOURCE_PAGES, true)?.items.at(-1) ?? document.get('sources', true);
+      const nodes = additions.map(source => quoteSourceStrings(document.createNode(source)));
+      // Only an append within this sequence would move its trailing comment
+      // past new sources. A full page keeps its own comment in place.
+      if (sequence?.comment && sequence.items.length < P.metadataItems) { nodes[0].commentBefore = sequence.comment; sequence.comment = null; }
+      editSourceNodes(document, items => items.concat(nodes));
     }
     if (updated !== undefined) {
       requireValue(isNoteTimestamp(updated));
@@ -440,9 +491,10 @@ export function createGeneratedNote(bodyInput, { id = randomUUID(), now, skillVe
   metadata = dataValue(metadata);
   requireValue(inspectMetadata(body).status === 'absent' && isNoteTimestamp(now));
   const value = validateMetadata({ ...metadata, schema_version: 1, id, created: now, updated: now, generation: { ...metadata.generation, skill_version: skillVersion } }, metadata.sources?.length ? 'NOTE_SOURCE_LIMIT' : 'NOTE_METADATA_INVALID');
-  const document = parseDocument(''); document.contents = document.createNode(value);
+  const document = parseDocument(''); document.contents = document.createNode(packSources(value));
   document.set('created', quoted(now)); document.set('updated', quoted(now));
   if (document.has('sources')) quoteSourceStrings(document.get('sources', true));
+  if (document.has(SOURCE_PAGES)) quoteSourceStrings(document.get(SOURCE_PAGES, true));
   const result = Buffer.from(renderMetadata(document, expandedMetadata, noteNewline(body), false, Boolean(value.sources?.length)) + body);
   requireValue(inspectMetadata(result).status === 'supported'); return result;
 }

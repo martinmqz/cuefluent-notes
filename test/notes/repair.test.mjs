@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDocument } from 'yaml';
 import { REPAIR_LIMITS, assertRepairScope, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, inspectNoteHealth, serializeRepair, summarizeRepair,
-  validateNote, validateRepairOperations } from '../../src/notes/index.mjs';
+  preserveMetadata, validateNote, validateRepairOperations } from '../../src/notes/index.mjs';
 
 const sha = character => `sha256:${character.repeat(64)}`;
 const id = '9dd25a37-780e-4490-9738-40c601c5b6f5';
@@ -62,6 +62,69 @@ test('stripped hashes collapse exact duplicates, and sources that then differ on
   refused('REPAIR_SOURCE_CONFLICT', () => constructRepair(note, [{ op: 'strip-source-hashes' }]));
   assert.deepEqual(value(constructRepair(note, [{ op: 'strip-source-hashes' }, { op: 'remove-sources', sources: [1] }]).bytes).sources, [{ type: 'document', ref: 'one' }, { type: 'document', ref: 'two' }]);
   assert.deepEqual(value(constructRepair(note, [{ op: 'strip-source-hashes' }, { op: 'remove-sources', sources: [0] }]).bytes).sources, [{ type: 'document', ref: 'one', description: 'Second reading' }, { type: 'document', ref: 'two' }]);
+});
+
+test('checks and repairs use the same indexes across source pages and retire empty pages', () => {
+  const sources = Array.from({ length: 128 }, (_, index) => ({ type: 'document', ref: `Evidence ${index}` }));
+  const extra = [{ type: 'document', ref: 'One' }, { type: 'document', ref: 'Two' }];
+  const replacement = { type: 'document', ref: 'Combined' };
+  for (const expandedMetadata of [false, true]) {
+    const original = generated(expandedMetadata, { sources });
+    const note = preserveMetadata(original, body, { sources: extra, expandedMetadata }).bytes;
+    refused('REPAIR_SCOPE_VIOLATION', () => assertRepairScope(original, note));
+    const health = inspectNoteHealth(note);
+    assert.equal(health.sources.document, 130);
+    assert.equal(health.findings.find(item => item.code === 'source-volume').count, 130);
+    const repaired = constructRepair(note, [{ op: 'replace-sources', sources: [129, 127], with: replacement }]);
+    assert.deepEqual(value(repaired.bytes).sources, [...sources.slice(0, 127), replacement, extra[0]]);
+    assert.deepEqual(repaired.description.sources, { removed: [{ index: 127, source: sources[127] }, { index: 129, source: extra[1] }],
+      added: [{ index: 127, source: replacement }] });
+    assert.deepEqual(layout(repaired.bytes), layout(note));
+    const reduced = constructRepair(repaired.bytes, [{ op: 'remove-sources', sources: [0] }]);
+    assert.deepEqual(value(reduced.bytes).sources, [...sources.slice(1, 127), replacement, extra[0]]);
+    assert.doesNotMatch(header(reduced.bytes), /cuefluent_source_pages_v1/);
+    assert.ok(reduced.bytes.toString().endsWith(body));
+    refused('REPAIR_OPERATION_INVALID', () => constructRepair(note, [{ op: 'remove-sources', sources: [130] }]));
+    const removed = constructRepair(note, [{ op: 'remove-sources', sources: Array.from({ length: 130 }, (_, index) => index) }]);
+    assert.equal(value(removed.bytes).sources, undefined);
+    assert.doesNotMatch(header(removed.bytes), /cuefluent_source_pages_v1/);
+  }
+});
+
+test('a repair cannot force an expanded source into a compact list when a page shrinks', () => {
+  const sources = Array.from({ length: 128 }, (_, index) => ({ type: 'document', ref: `Evidence ${index}` }));
+  const note = handwritten(`schema_version: 1\nid: ${id}\nsources: ${JSON.stringify(sources)}\ncuefluent_source_pages_v1:\n  - - type: document\n      ref: Extra\n    - {type: document, ref: Kept}`);
+  assert.equal(value(note).sources.length, 130);
+  refused('NOTE_REPAIR_LAYOUT', () => constructRepair(note, [{ op: 'remove-sources', sources: [0] }]));
+  const revised = constructRepair(note, [{ op: 'remove-sources', sources: [0, 128] }]);
+  assert.equal(value(revised.bytes).sources.at(-1).ref, 'Kept');
+  assert.deepEqual(layout(revised.bytes), layout(note));
+});
+
+test('opening and retiring a source page leaves the full list’s trailing comment with that list', () => {
+  const sources = Array.from({ length: 128 }, (_, index) => ({ type: 'document', ref: `Evidence ${index}` }));
+  const original = handwritten(`schema_version: 1\nid: ${id}\nsources: ${JSON.stringify(sources)} # original evidence\ncustom: retained`);
+  for (const expandedMetadata of [false, true]) {
+    const note = preserveMetadata(original, body, { sources: [{ type: 'document', ref: 'Transcript' }], expandedMetadata }).bytes;
+    const raw = header(note);
+    assert.ok(raw.indexOf('Evidence 127') < raw.indexOf('# original evidence'));
+    assert.ok(raw.indexOf('# original evidence') < raw.indexOf('custom: retained'));
+    const repaired = constructRepair(note, [{ op: 'remove-sources', sources: [128] }]);
+    assert.deepEqual(value(repaired.bytes), value(original));
+    assert.match(header(repaired.bytes), /# original evidence/);
+  }
+});
+
+test('a paged repair that exhausts the node budget reports capacity, not conflicting citations', () => {
+  // 816 minimal documents cost 4,080 nodes. The header and six continuation
+  // lists take 15 more, leaving room for a replacement but no extra key.
+  const sources = Array.from({ length: 816 }, (_, index) => ({ type: 'document', ref: `File ${index}` }));
+  const pages = Array.from({ length: 6 }, (_, i) => sources.slice((i + 1) * 128, (i + 2) * 128));
+  const note = handwritten(JSON.stringify({ schema_version: 1, id, sources: sources.slice(0, 128), cuefluent_source_pages_v1: pages }));
+  const replace = source => constructRepair(note, [{ op: 'replace-sources', sources: [815], with: source }]);
+  const replacement = { type: 'document', ref: 'Another document' };
+  assert.deepEqual(value(replace(replacement).bytes).sources.at(-1), replacement);
+  refused('NOTE_REPAIR_LAYOUT', () => replace({ ...replacement, locator: 'Introduction' }));
 });
 
 test('selected sources are removed or replaced by a descriptor that a new note could be given', () => {
