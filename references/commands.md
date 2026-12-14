@@ -76,7 +76,8 @@ existing descriptions and are bound to the complete retained draft and review
 revision, while the Markdown preview omits metadata. Review returns paged `sourceContent`
 separately; show it alongside the body before approval. Source object key order
 does not change a direct request's identity. Each queued draft revision starts
-from the original and must resubmit its intended sources; repeated source bytes
+from the original and retains its sources. Resubmit all intended additions
+on each revision. Repeated source bytes
 count toward the cumulative 128 KiB submission budget. Queued reads use at most
 8 KiB per range within a cumulative 64 KiB response budget. Replacing an existing
 note with complete content requires reading the entire original; otherwise the

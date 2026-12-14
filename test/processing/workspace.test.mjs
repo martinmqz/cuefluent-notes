@@ -71,6 +71,24 @@ test('workspace document sources stay in private metadata for new notes and sour
   assert.ok((await fs.readFile(path.join(f.root, 'existing.md'))).equals(created.bytes));
 });
 
+test('a queued exact edit can cite a transcript after 128 sources without reading the whole note', async t => {
+  const f = await fixture(t), target = 'story.md';
+  const sources = Array.from({ length: 128 }, (_, index) => ({ type: 'document', ref: `Document ${index}` }));
+  const transcript = { type: 'document', ref: 'Follow-up transcript' };
+  const large = body + 'Additional retained detail.\n'.repeat(3000);
+  const original = createGeneratedNote(large, { now, skillVersion, metadata: { sources } });
+  await fs.writeFile(path.join(f.root, target), original);
+  const workspace = await f.open();
+  const range = await workspace.read_note({ target, start: inspectMetadata(original).end, maxBytes: 128 });
+  assert.match(range.content, /Useful original content/);
+  await workspace.draft_note({ target, edits: [{ oldText: 'Useful original content.', newText: 'Revised content.' }],
+    sources: [transcript], summary: 'Record follow-up' });
+  const [draft] = (await finish(workspace)).drafts;
+  assert.deepEqual(inspectMetadata(draft.bytes).value.sources, [...sources, transcript]);
+  assert.ok(draft.bytes.toString().endsWith(large.replace('Useful original content.', 'Revised content.')));
+  assert.deepEqual(await fs.readFile(path.join(f.root, target)), original);
+});
+
 test('workspace refuses invalid or unsupported source additions without dropping them or admitting a draft', async t => {
   const f = await fixture(t), workspace = await f.open(), source = { type: 'document', ref: 'Synthetic source' };
   const request = { target: 'new.md', content: body, summary: 'Record meeting' };

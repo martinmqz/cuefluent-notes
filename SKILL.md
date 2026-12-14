@@ -41,7 +41,10 @@ Example: "Use Cuefluent to save the meeting details above as a note."
    only `type`, `ref`, an optional concise `locator` and an optional `version`
    ([source metadata](references/notes.md#source-metadata)); the writer adds them
    to hidden metadata. Do not invent session provenance, versions or URLs, or copy
-   private machine paths into the note.
+   private machine paths into the note. Supply up to 128 sources per call.
+   On updates, supply only the additions. The writer keeps existing sources
+   and automatically continues a full list in the same header.
+   A count of 128 alone requires no repair.
    Retry the same submission only with the same requestId and arguments.
    Source object key order does not change request identity. Rewrite a refused
    source; never truncate it, drop it or move its detail into the body or a

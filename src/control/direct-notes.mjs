@@ -40,7 +40,7 @@ const repairs = { type: 'array', minItems: 1, maxItems: REPAIR_BATCH.targets,
     operations: { type: 'array', minItems: 1, maxItems: REPAIR_LIMITS.operations, items: { type: 'object', additionalProperties: false, required: ['op'], properties: {
       op: { type: 'string', enum: Object.keys(REPAIR_OPERATIONS) },
       fields: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: [...REPAIR_FIELDS] }, description: 'For remove-fields: each header field to remove.' },
-      sources: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: NOTE_PROFILE.metadataItems - 1 }, description: 'For remove-sources and replace-sources: indexes into the note\'s sources.' },
+      sources: { type: 'array', minItems: 1, maxItems: REPAIR_LIMITS.sources, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: REPAIR_LIMITS.sources - 1 }, description: 'For remove-sources and replace-sources: indexes into the note\'s sources.' },
       with: { description: 'For replace-sources: one document source as a new note may be given it (type document, ref, optional locator and version). For replace-alias: the new alias, one line without commas or markup.' },
       line: { type: 'integer', minimum: 1, description: 'For replace-alias and remove-alias: the line of the section\'s H2 heading.' },
       alias: { type: 'string', minLength: 1, maxLength: REPAIR_LIMITS.selectorLength, description: 'For replace-alias and remove-alias: the alias as the check reported it.' } } } } } } };
