@@ -448,6 +448,56 @@ test('useful note edits honor compact or expanded formatting; no-op edits retain
 });
 
 
+test('compact edits quote stored time ranges and preserve existing quotes and comments across layout changes', () => {
+  const original = metadata(`schema_version: 1
+id: stable
+sources:
+  - type: document
+    ref: Clip
+    locator: 2:15-4:30 # Keep the time range
+  - type: document
+    ref: 'Clip:two'
+    locator: "4:30–5:00"`);
+  const expected = inspectMetadata(original).value;
+  assert.equal(preserveMetadata(original, body).bytes.toString(), original);
+  let note = original;
+  for (const [index, settings] of [{}, { expandedMetadata: true }, {}].entries()) {
+    note = preserveMetadata(note, body.replace('checked', `revision ${index}`), settings).bytes;
+    const doc = metadataDocument(note);
+    assert.equal(doc.contents.flow === true, !settings.expandedMetadata);
+    assert.deepEqual(inspectMetadata(note).value, expected);
+    assert.match(note.toString(), /# Keep the time range/);
+    assert.equal(doc.getIn(['sources', 1, 'ref'], true).type, 'QUOTE_SINGLE');
+    assert.equal(doc.getIn(['sources', 1, 'locator'], true).type, 'QUOTE_DOUBLE');
+    if (!settings.expandedMetadata) assert.equal(doc.getIn(['sources', 0, 'locator'], true).type, 'QUOTE_DOUBLE');
+  }
+});
+
+test('compact generation quotes strings containing colons outside source metadata', () => {
+  const compact = createGeneratedNote(body, { ...options, id: 'topic:one', metadata: { context: { topics: ['review at 2:15'] } } });
+  const doc = metadataDocument(compact);
+  assert.equal(doc.get('id', true).type, 'QUOTE_DOUBLE');
+  assert.equal(doc.getIn(['context', 'topics', 0], true).type, 'QUOTE_DOUBLE');
+  assert.deepEqual(doc.get('context').toJSON(), { topics: ['review at 2:15'] });
+});
+
+test('compact edits quote a stored locator at the byte limit and preserve the original layout when quotes cannot fit', () => {
+  const payload = '{schema_version: 1, id: stable, sources: [{type: document, ref: Clip, locator: 2:15-4:30}]} # padding';
+  const room = NOTE_PROFILE.metadataBytes - Buffer.byteLength(inspectMetadata(metadata(payload)).raw);
+  const proposed = body.replace('checked', 'verified');
+  for (const free of [2, 1]) {
+    const original = metadata(payload + 'x'.repeat(room - free)), before = inspectMetadata(original);
+    const result = preserveMetadata(original, proposed), after = inspectMetadata(result.bytes);
+    assert.equal(after.status, 'supported');
+    assert.deepEqual(after.value, before.value);
+    assert.equal(result.bytes.toString().slice(after.end), proposed);
+    if (free === 2) {
+      assert.equal(Buffer.byteLength(after.raw), NOTE_PROFILE.metadataBytes);
+      assert.match(after.raw, /locator: "2:15-4:30"/);
+    } else assert.equal(after.raw, before.raw);
+  }
+});
+
 test('compact updates preserve blank null entries at every position, including single-item lists', () => {
   for (const reviewers of [' - sam\n -\n - kim', ' - sam\n -', ' -']) {
     const original = metadata(`schema_version: 1\nid: stable\nreviewers:\n${reviewers}`);
