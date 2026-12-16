@@ -147,8 +147,9 @@ descriptor reports `NOTE_SOURCE_ARGUMENT`. Values are trimmed single-line text
 without control characters or comment delimiters, and length limits count UTF-16
 code units. Paraphrase a transcript range with an en dash instead of copying a
 WebVTT comment delimiter. The writer quotes newly supplied source strings, so
-YAML 1.1 readers keep values such as `no` or `12:30` as text. Existing metadata
-formatting is preserved.
+YAML 1.1 readers keep values such as `no` or `12:30` as text. When the writer
+[formats compact metadata](#portable-metadata), it can also add quotes to
+existing values.
 
 A descriptive reference records what was supplied; it promises no retrievable
 file or URL. Use only known values, not invented capture IDs, session identities,
@@ -162,7 +163,7 @@ URLs there. Cite only descriptors present in the selected input, never model mem
 descriptor, and never duplicate a source file merely to create a reference.
 
 The writer adds sources to a new note's metadata and appends them to a
-supported existing header; every source already stored stays exactly as it was.
+supported existing header. It preserves existing source values and comments.
 A source the note already cites, with the same reference, locator and version,
 changes nothing. A different locator or version is a distinct citation, so cite
 another version only when the new content depends on it. A stored source keeps
@@ -378,6 +379,8 @@ previous change-list fragment.
 
 The note format is independent of private runtime state. Metadata is compact by
 default: one YAML flow mapping between the opening and closing comment lines.
+Compact output quotes strings containing colons, such as `"2:15-4:30"`, so
+readers that reject unquoted colons in flow mappings can read them.
 The project preference `expandedMetadata` is off (`false`) unless the user asks
 for expanded YAML (`true`). Both formats contain the same metadata values:
 
@@ -396,9 +399,10 @@ created annual logs. A pending run keeps its captured preference and exact draft
 bytes. Changing the preference alone rewrites no files: no-op saves keep their
 original bytes, and log appends preserve existing headers. Handwritten metadata
 comments are preserved even when they require additional lines in compact mode.
-If switching formats would exceed the metadata byte limit through escaping or
-indentation, a useful update keeps the original layout instead; metadata values
-are never shortened to fit. Projects sharing a note destination use the editing
+If quoting, escaping or indentation would exceed the 64 KiB metadata limit,
+a useful update keeps the original layout. An existing unquoted time range
+can stay unquoted in that case. The writer never shortens values to fit.
+Projects sharing a note destination use the editing
 project's captured preference, so use the same preference when consistent
 formatting across those projects matters.
 Plain notes stay plain; this preference does not add metadata to them.

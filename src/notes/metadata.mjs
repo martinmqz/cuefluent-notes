@@ -391,7 +391,10 @@ function renderMetadata(document, expandedMetadata, newline, preserveLayoutOnOve
   // Preserve comments even when they need additional lines in compact output.
   if (!expandedMetadata) visitYaml(candidate, { Scalar(_key, node) {
     if (node.value === null) node.source = undefined;
-    if (typeof node.value === 'string' && /[\r\n]/.test(node.value)) node.type = Scalar.QUOTE_DOUBLE;
+    if (typeof node.value !== 'string') return;
+    // Some libyaml readers reject plain colons in flow collections, even in time ranges.
+    const plainStyle = node.type === Scalar.PLAIN || node.type === undefined;
+    if (/[\r\n]/.test(node.value) || (plainStyle && node.value.includes(':'))) node.type = Scalar.QUOTE_DOUBLE;
   } });
   const serialize = (value, collectionStyle) => {
     return `<!-- cuefluent\n${payloadText(value, collectionStyle)}-->\n`.replace(/\n/g, newline);
