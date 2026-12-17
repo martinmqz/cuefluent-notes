@@ -92,14 +92,14 @@ a package enables neither tracking nor note processing.
 
 ## Marketplace snapshots
 
-The Codex and Claude catalogs select the released 0.26.0 packages at
-`plugins/0.26.0/cuefluent-notes/` and `claude/0.26.0/cuefluent-notes/`.
-`packaging/releases/0.26.0/build.json` is the unchanged build receipt from the
-[published release](https://github.com/martinmqz/cuefluent-notes/releases/tag/v0.26.0).
+The Codex and Claude catalogs select the released 0.27.0 packages at
+`plugins/0.27.0/cuefluent-notes/` and `claude/0.27.0/cuefluent-notes/`.
+`packaging/releases/0.27.0/build.json` is the unchanged build receipt from the
+[published release](https://github.com/martinmqz/cuefluent-notes/releases/tag/v0.27.0).
 Its inventory hashes bind every catalog package file, including dependencies.
 The versioned 0.16.0, 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.22.0, 0.22.1,
-0.23.0, 0.24.0, 0.25.0 and 0.25.1 snapshots and receipts remain intact. The
-unversioned package folders and root `release.json` retain the 0.15.1 release.
+0.23.0, 0.24.0, 0.25.0, 0.25.1 and 0.26.0 snapshots and receipts remain intact.
+The unversioned package folders and root `release.json` retain the 0.15.1 release.
 
 For a catalog update, verify the published archive and receipt digests against
 the published release, extract into a fresh temporary directory, and use the
@@ -113,11 +113,11 @@ The directory-wide `.gitattributes` rules preserve every release's bytes, while
 `.gitignore` excludes `plugins/` and `claude/` from ordinary source searches.
 New versions need no additional attribute or ignore rules. Plain `git add` can
 omit ignored bundled dependencies, so force-stage only the exact new package
-folders. These commands stage and check the 0.26.0 release.
+folders. These commands stage and check the 0.27.0 release.
 
 ```sh
-git add -f -- plugins/0.26.0/cuefluent-notes claude/0.26.0/cuefluent-notes
-git add -- .agents/plugins/marketplace.json .claude-plugin/marketplace.json packaging/releases/0.26.0/build.json test/marketplace.test.mjs
+git add -f -- plugins/0.27.0/cuefluent-notes claude/0.27.0/cuefluent-notes
+git add -- .agents/plugins/marketplace.json .claude-plugin/marketplace.json packaging/releases/0.27.0/build.json test/marketplace.test.mjs
 node --test test/marketplace.test.mjs
 ```
 
@@ -414,3 +414,7 @@ was requested. Pull requests still follow the repository's draft-PR policy.
 
 - Update both catalogs to 0.25.1 and pin the verified release receipt.
 - Update both catalogs to 0.26.0 and pin the verified release receipt.
+
+### 2026-12-17
+
+- Update both catalogs to 0.27.0 and pin the verified release receipt.
