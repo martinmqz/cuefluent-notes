@@ -1,7 +1,7 @@
 # Cuefluent Notes
 
-A Claude Code and Codex plugin that saves Markdown notes your assistant prepares at
-your request, with review or automatic saving, and tracks chats for explicit
+A Claude Code and Codex plugin that reviews your note library, saves Markdown
+notes your assistant prepares at your request, and tracks chats for explicit
 processing in a separate session.
 
 ## Install
@@ -36,6 +36,10 @@ or a newer Node 26 patch must be the Node the client launches; see
 4. To look over existing notes: "Check these notes for metadata problems." A check
    is read-only. A metadata repair is previewed first, changes only headers and
    alias comments, and is applied only when you ask.
+5. Ask **"Review my notes from the last project. Which answers should I
+   keep searchable?"** The [read-only review](references/notes.md#review-my-notes)
+   identifies overlapping notes, traces links and lets you compare possible
+   summaries. It leaves the files and your desktop Library unchanged.
 
 Automatic tracking includes existing and new chats from their next prompt after
 it is enabled. Earlier history stays excluded, and explicit untrack opt-outs remain.

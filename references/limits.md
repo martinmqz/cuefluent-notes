@@ -240,6 +240,26 @@ An alias selector fits within the supported 64 KiB source line; a replacement
 alias is at most 256 UTF-16 code units. The note check excludes version-control
 and recycle folders as listed in [notes](notes.md#checking-notes).
 
+### Library review limits
+
+The [library review](notes.md#review-my-notes) accepts up to 128 named
+targets and 128 choices per scenario. Its file selection, authorized
+dependencies and optional logs share a budget of 1,024 Markdown files,
+32 MiB of input, 512 directories, depth 16 and 8,192 entries per directory.
+It checks at most 1,024 attachment names and file identities without reading
+their contents. A single-file destination never enumerates neighboring
+files. The review skips version-control and recycle folders.
+
+Each page rechecks the inventory. Keep the same inputs until `next` is null.
+Results fit 48 KiB. Headings, aliases and IDs each show up to 20 whole
+items, up to 512 bytes per item and 2 KiB per list. Relationship details
+show up to 12 items with the same byte limits. Check the omitted counts.
+The analyzer bounds per-note reference expansion at 4,096 occurrences or
+2,097,152 UTF-16 code units and work ID hints at 1,024. The relationship
+index covers at most 250,000 occurrences across the scan. A limit on
+analysis makes the affected coverage incomplete. Neither reference checks
+nor a modeled selection read or change desktop settings.
+
 ## What is verified
 
 Deterministic checks cover protocol framing, the writer's atomic publication and

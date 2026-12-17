@@ -50,8 +50,8 @@ export function parseEntryArguments(argv, { platform = process.platform } = {}) 
       else if (name === '--cursor' && CHECK_CURSOR.test(value)) result.cursor = value;
       else invalid();
     }
-  } else if (command === COMMAND.previewRepair && args.length === 2 && args[0] === '--request') {
-    // Read-only repair preview: the selection is structured, so it comes in a file.
+  } else if ([COMMAND.reviewLibrary, COMMAND.previewRepair].includes(command) && args.length === 2 && args[0] === '--request') {
+    // Structured read-only requests use the same arguments as the connector.
     result = { command, requestPath: absolute(args[1], platform) };
   } else if (command === COMMAND.syncSteward && args.length === 1) result = { command, storeRoot: absolute(args[0], platform) };
   else if (command === COMMAND.syncCollect && args.length === 3) result = { command, storeRoot: absolute(args[0], platform), client: client(args[1]), sessionId: token(args[2]) };

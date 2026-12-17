@@ -8,8 +8,26 @@ parser.validateLink = () => true;
 parser.core.ruler.before('footnote_tail', 'retain_source_tokens', state => {
   state.env.sourceTokens = [...state.tokens];
 });
-export function parseMarkdown(source) {
-  const env = {};
+// Markdown-it maps whole blocks. A library review also needs the original
+// positions inside a paragraph, before tokenization folds code spans or
+// consumes a multiline link destination. Keep those positions off the tokens.
+parser.inline.State = class extends parser.inline.State {
+  #offsets = this.env.inlineOffsets && this.src.includes('\n') ? this.env.inlineOffsets : null;
+
+  push(...args) {
+    const token = super.push(...args);
+    this.#offsets?.set(token, this.pos);
+    return token;
+  }
+  pushPending() {
+    const token = super.pushPending();
+    // Pending text ends on the same line it began, before the next break.
+    this.#offsets?.set(token, this.pos);
+    return token;
+  }
+};
+export function parseMarkdown(source, { inlineOffsets } = {}) {
+  const env = { inlineOffsets };
   return { tokens: parser.parse(source, env), env };
 }
 function withoutRawText(input) {
@@ -63,7 +81,7 @@ export const decodeEntities = value => parser.utils.unescapeAll(value);
 export function htmlParts(source) {
   const parts = []; let cursor = 0, index = 0;
   const push = (part, end) => {
-    if (cursor < index) parts.push({ text: source.slice(cursor, index) });
+    if (cursor < index) parts.push({ text: source.slice(cursor, index), offset: cursor });
     parts.push({ ...part, offset: index }); cursor = end; index = end;
   };
   while ((index = source.indexOf('<', index)) !== -1) {
@@ -80,7 +98,7 @@ export function htmlParts(source) {
     if (!end) break;
     push({ tag: source.slice(index, end), attributes: parsed?.attributes ?? [] }, end);
   }
-  if (cursor < source.length) parts.push({ text: source.slice(cursor) });
+  if (cursor < source.length) parts.push({ text: source.slice(cursor), offset: cursor });
   return parts;
 }
 
@@ -110,7 +128,7 @@ function htmlAttributes(tag, start) {
         value = tag.slice(begin, cursor);
       }
     }
-    attributes.push({ name, value });
+    attributes.push({ name, value, offset: begin });
   }
   return { attributes, end: 0 };
 }

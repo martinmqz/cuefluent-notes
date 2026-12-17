@@ -44,15 +44,21 @@ export const unreadableNoteHealth = (reason, bytes = 0) => ({ status: 'unreadabl
 /** One note's metadata state, alias occurrences and findings that need no other
  * note. Reads the given bytes only. */
 export function inspectNoteHealth(input) {
+  return inspectNoteDetails(input).health;
+}
+
+/** Internal only. Library review and diagnostics share the same parse of the
+ * inspected bytes. Never expose this source, syntax or header in a report. */
+export function inspectNoteDetails(input, { inlineOffsets } = {}) {
   const findings = [];
   const add = (code, count, bytes, items) => { if (count) findings.push({ code, count, bytes, items }); };
   const empty = { id: null, headerBytes: 0, aliasBytes: 0, sections: 0, aliases: [], sources: { document: 0, session: 0 } };
   let source;
   try { source = decodeNote(input); }
   catch (error) {
-    return unreadableNoteHealth(error.code, input?.byteLength ?? 0);
+    return { health: unreadableNoteHealth(error.code, input?.byteLength ?? 0) };
   }
-  const syntax = parseMarkdown(source), validation = validateNote(source, { syntax }), metadata = validation.metadata ?? inspectMetadata(source, syntax);
+  const syntax = parseMarkdown(source, { inlineOffsets }), validation = validateNote(source, { syntax }), metadata = validation.metadata ?? inspectMetadata(source, syntax);
   const errors = [...new Set(validation.diagnostics.filter(item => item.severity === 'error' && item.code !== 'metadata-invalid').map(item => item.code))];
   add('note-invalid', errors.length, 0, errors.map(reason => ({ reason })));
   if (metadata.status === 'invalid') add('metadata-invalid', 1, 0, metadata.diagnostics.map(reason => ({ reason })));
@@ -105,7 +111,7 @@ export function inspectNoteHealth(input) {
   }
   const repeated = [...grouped(result.aliases.map(item => [item.key, item])).values()].filter(items => items.length > 1).flat();
   add('alias-in-note', repeated.length, 0, repeated.map(({ alias, heading, line }) => ({ alias, heading, line })));
-  return result;
+  return { health: result, source, syntax, metadata, validation };
 }
 
 function grouped(pairs) {

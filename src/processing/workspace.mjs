@@ -57,6 +57,7 @@ function line(value, max, nullable = false) {
   return value;
 }
 export const targetKey = value => value.normalize('NFC').toLowerCase();
+export const excludedInspectionFolder = name => ['.git', '.hg', '.svn', '.trash', '.trashes', '$recycle.bin'].includes(name.toLowerCase());
 const continuation = (bytes, at) => at < bytes.length && (bytes[at] & 0xc0) === 0x80;
 // The one rule for a stored file, asked as a question: a listing leaves out or
 // names an entry it refuses instead of failing on it.
@@ -217,7 +218,7 @@ export async function openNoteWorkspace({ project: inputProject, runId, skillVer
     for await (const entry of opened) {
       if (++count > limits.listEntries) fail('WORKSPACE_LIST_LIMIT', 'Narrow the directory listing to stay within its inspection budget.');
       if (directory === root && entry.name.toLowerCase() === 'logs') continue;
-      if (trusted && entry.isDirectory() && ['.git', '.hg', '.svn', '.trash', '.trashes', '$recycle.bin'].includes(entry.name.toLowerCase())) continue;
+      if (trusted && entry.isDirectory() && excludedInspectionFolder(entry.name)) continue;
       const file = path.join(directory, entry.name), relative = path.relative(root, file).split(path.sep).join('/');
       if (relative <= cursor) continue;
       let kind;

@@ -28,6 +28,52 @@ The same check runs from the [package CLI](setup.md#fallback-the-cli) as
 `check --project <id>`, with either `--target <path>` or `--cursor <cursor>`,
 and prints the same result as JSON.
 
+### Review my notes
+
+`cuefluent_review_library` takes a `projectId`. It returns `unconfigured` when
+there is no store. A successful `reviewed` page includes ordinary notes even
+when they have no findings. It never reserves a run. Both clients and the
+package CLI accept the same JSON. For the CLI, pass an absolute path to a
+private request file with `review-library --request /absolute/private/review.json`.
+
+```json
+{
+  "projectId": "example-project",
+  "folder": "meetings",
+  "topic": "rollout"
+}
+```
+
+| Optional input | Effect |
+| --- | --- |
+| `folder` or `targets` | Read one folder recursively or an array of exact ordinary Markdown names relative to the notes root. Use forward slashes. Omit both for the full ordinary destination. A file destination reads only that file. |
+| `topic`, `id` | Match a case-insensitive substring of visible text or aliases, or an exact recognized work ID or note ID. These filter the authorized inventory. |
+| `from`, `to` | Inclusive UTC dates (`YYYY-MM-DD`) for the supported header's `updated` timestamp. `selection.undated` counts otherwise matching notes missing that date. |
+| `dependencies` | Set to `true` only with permission to inspect other ordinary notes in the same configured directory. They can contribute to counts without being listed. |
+| `logs` | Separately opt in to protected log reference counts. Both permissions default to false. Neither can widen a file destination. |
+| `snapshot`, `decisions` | Model choices on the inspected snapshot. Omitted files stay. Repeat all filters. |
+| `cursor` | Continue with the previous page's `next` and otherwise identical inputs until it is null. |
+
+To compare two notes against one shared summary, use the returned `snapshot`
+and the same scope. The following is an example of the `decisions` array.
+
+```json
+[
+  { "target": "meetings/first.md", "action": "consolidate", "destination": "knowledge-base/rollout.md" },
+  { "target": "meetings/second.md", "action": "consolidate", "destination": "knowledge-base/rollout.md", "retain": true }
+]
+```
+
+Only `consolidate` takes a destination and optional `retain`. The other actions
+are `keep`, `review` and `archive-candidate`. Each target must be in the filtered
+inventory. To revise choices, resend the full list without a cursor. A change
+to the settings, scope or inspected inputs invalidates the snapshot. On
+`LIBRARY_REVIEW_CHANGED`, restart without a snapshot, decisions or cursor.
+See [interpreting the report](notes.md#review-my-notes) and
+[inspection limits](limits.md#library-review-limits).
+
+### Repair previews
+
 `cuefluent_preview_repair(projectId, repairs, cursor?)` previews selected
 [metadata repairs](notes.md#repairing-metadata). It is read-only: it writes no
 note, retains no draft and starts no run. `repairs` names up to 128 notes in
@@ -57,6 +103,8 @@ retained review or the completed outcome without building anything, and any othe
 use of the id is refused (`REPAIR_REQUEST_CHANGED`). Only the latest outcome is
 replayed: after another run, check and preview again. Applying a repair has no
 CLI command, because its review decision is relayed through these tools.
+
+### Create and update notes
 
 `cuefluent_create_note(projectId, requestId, target, content, summary, sources?)` requires an
 absent target. `cuefluent_update_note` takes the same fields plus the exact
