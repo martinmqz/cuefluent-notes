@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": "0.26.0",
+  "sourceLockSha256": "6ebe65c6d31c0dcc287b327c511c748e0c014e93f4ef03432a8755b2d3fb1860",
+  "packages": [
+    {
+      "client": "codex",
+      "path": "codex/cuefluent-notes",
+      "inventorySha256": "6a1dbf5b0df66f6b986c45cd23ad7924488c923230d86b1a6e1e25ddc33e60e0",
+      "archives": [
+        {
+          "path": "cuefluent-notes-0.26.0-codex.tar.gz",
+          "bytes": 1441439,
+          "sha256": "6fdf0d09a8a3bf4bd9a97ffc6571e2774ca00d5420e682728820a98bf6d7fe70"
+        },
+        {
+          "path": "cuefluent-notes-0.26.0-codex.zip",
+          "bytes": 5637141,
+          "sha256": "135b2edc6aa71c8b71c385857a7c2848c155702ef6f0c15e6004b1014f3ba073"
+        }
+      ]
+    },
+    {
+      "client": "claude",
+      "path": "claude/cuefluent-notes",
+      "inventorySha256": "a55912dc0f9d7b810b88e98a150b68666d07b99d8b944416564a9c9c69a925b6",
+      "archives": [
+        {
+          "path": "cuefluent-notes-0.26.0-claude.tar.gz",
+          "bytes": 1441137,
+          "sha256": "6b76d1649fa5ddcbf46f49e2e4d7df19b777b1ace761ed827063a698d105b974"
+        },
+        {
+          "path": "cuefluent-notes-0.26.0-claude.zip",
+          "bytes": 5637118,
+          "sha256": "07c066b6ff6617cb5fc6d9c14ca8a4a5a84314babc22d83f55a253c25004f92c"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "path": "cuefluent-notes-0.26.0-tools.tar.gz",
+      "bytes": 10269,
+      "sha256": "4ce18bd3059e2162b56d6972e55e2eaa2743982ffd54aafda7b04b31ff50e451"
+    },
+    {
+      "path": "cuefluent-notes-0.26.0-tools.zip",
+      "bytes": 37477,
+      "sha256": "ebccb25c6a3ddf7e0c2150fbe8008a4be6cd7cfa74612e42788c1c9b73441bd8"
+    }
+  ]
+}
