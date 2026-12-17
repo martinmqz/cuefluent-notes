@@ -56,7 +56,7 @@ function focus(folder, targets, file) {
  * Use its same pinned filesystem readers directly, disclosing only scoped
  * candidates to the trusted analysis. File destinations do no enumeration.
  * All three passes share one budget, with selected notes taking precedence. */
-export async function scanLibrary(input, { folder, targets, dependencies = false, logs = false, limits: lower = {} } = {}) {
+export async function scanLibrary(input, { folder, targets, dependencies = false, logs = false, limits: lower = {}, revalidate = false } = {}) {
   const project = validateSettings({ schemaVersion: 1, projects: [input] }).projects[0];
   const file = project.destination.kind === 'file' ? path.basename(project.destination.path) : null;
   const root = file ? path.dirname(project.destination.path) : project.destination.path;
@@ -79,7 +79,7 @@ export async function scanLibrary(input, { folder, targets, dependencies = false
   const pin = await pinDirectory(root);
   bind(pin.chain);
   let folders = 0, attempts = 0, attachments = 0, remaining = limits.bytes;
-  const found = new Set();
+  const found = new Set(), listed = [];
   // Private collision evidence only. A missing name in a capped or scoped
   // inventory is not proof that a proposed destination is available.
   const directoryNames = new Set(), blockedNames = new Set();
@@ -103,6 +103,11 @@ export async function scanLibrary(input, { folder, targets, dependencies = false
     const location = directory ? relativePath(pin, directory) : root;
     const chain = await inspectAncestors(location);
     await assertDirectory(pin);
+    if (revalidate) {
+      const stat = await lstatOrNull(location);
+      if (!stat || !sameIdentity(stat, chain.at(-1))) fail('LIBRARY_REVIEW_CHANGED', 'Restart with the current inventory.');
+      listed.push({ parent: chain, location, version: stamp(stat) });
+    }
     const entries = [], keys = new Set(), aliases = new Set();
     let count = 0;
     for await (const item of await fs.opendir(location)) {
@@ -235,5 +240,22 @@ export async function scanLibrary(input, { folder, targets, dependencies = false
   files.sort(compare);
   for (const entry of files) if (entry.status !== 'read' && entry.status !== 'present') block(entry.name);
   bind([coverage, [...directoryNames], [...blockedNames], files.map(({ name, hash, status }) => [name, hash, status])]);
-  return { files, coverage, directoryNames, blockedNames, fingerprint: digest.digest('hex') };
+  // A comparison can spend significant time validating a candidate after
+  // the scan. Recheck file versions and directory membership without reading
+  // any note twice or granting access to additional names.
+  async function verifyInventory() {
+    try {
+      for (const { parent, location, version } of [...observed, ...listed]) {
+        await assertChain(parent);
+        const current = await lstatOrNull(location);
+        if (!current || stamp(current) !== version) return false;
+      }
+      return true;
+    } catch (error) {
+      if (changed.has(error?.code) || blocked.has(error?.code)) return false;
+      throw error;
+    }
+  }
+  return { files, coverage, directoryNames, blockedNames, fingerprint: digest.digest('hex'),
+    ...(revalidate ? { verifyInventory } : {}) };
 }

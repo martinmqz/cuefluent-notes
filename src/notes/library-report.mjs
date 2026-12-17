@@ -167,11 +167,17 @@ function row(file, relations, choice, unchecked, destinations) {
     ...(choice ? { decision: choice } : {}) };
 }
 
+/** Keep the full bounded analyses private. A consolidation comparison needs
+ * every occurrence, including entries outside the inventory display sample. */
+export function inspectLibraryScenario(scan, scope, decisions, single) {
+  const inspected = inventory(scan, scope);
+  return { ...inspected, ...scenario(inspected.files, decisions, inspected.baseline, single, inspected.coverage, scope, scan) };
+}
+
 /** A report is a hypothetical search selection over inspected files, including
  * opted-in protected logs. It cannot establish actual desktop membership. */
 export function buildLibraryReport(scan, scope, decisions, single) {
-  const { files, coverage, baseline, selection, logs, skipped } = inventory(scan, scope);
-  const { choices, leaving, forecast } = scenario(files, decisions, baseline, single, coverage, scope, scan);
+  const { files, coverage, selection, logs, skipped, choices, leaving, forecast } = inspectLibraryScenario(scan, scope, decisions, single);
   const graph = buildLibraryGraph(files, leaving);
   if (graph.partial) for (const part of Object.values(coverage)) gap(part, 'graph-limit');
   const unchecked = Object.values(coverage).some(part => part.state !== 'complete');

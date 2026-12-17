@@ -260,6 +260,33 @@ index covers at most 250,000 occurrences across the scan. A limit on
 analysis makes the affected coverage incomplete. Neither reference checks
 nor a modeled selection read or change desktop settings.
 
+### Consolidation preview limits
+
+The [consolidation preview](commands.md#preview-a-consolidation) uses the
+library scan limits above and checks one directory destination at a time.
+It compares the full bounded analyses, including occurrences omitted
+from inventory display samples. File destinations support library review
+and direct edits only.
+
+- Keep the entire control request within 1 MiB. The preview reserves 1 KiB
+  for framing and pagination. Allow extra room for any client metadata.
+  Supply at most 128 KiB of
+  authored Markdown, 128 submitted document sources and a complete draft
+  of at most 192 KiB including metadata. Existing source pages participate
+  in the comparison. Ordinary writer limits apply to edits and additions.
+- Include up to 256 questions and 256 evidence mappings. In UTF-16 code
+  units, queries allow 512, headings and facts 1,024, claims 2,048 and
+  evidence locators 120. Section numbers start at one.
+- Term and reference comparisons each allow 250,000 entries and 32 MiB
+  of expanded UTF-8 text. Each detail list is limited to 8 MiB of JSON.
+  If `terms.partial` or `references.partial` is true, report the
+  unfinished check and treat counts as incomplete. A smaller comparison
+  must disclose its narrower coverage.
+- Each serialized page fits 48 KiB. Reuse the entire request with the
+  returned cursor. A changed snapshot or proposal requires a fresh
+  comparison. Never combine parts across proposals or treat a proposal
+  as a save revision.
+
 ## What is verified
 
 Deterministic checks cover protocol framing, the writer's atomic publication and

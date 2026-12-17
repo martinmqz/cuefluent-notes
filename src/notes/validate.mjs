@@ -230,7 +230,8 @@ export function validateNote(input, { existing, generated = false, kind = 'note'
     body.nodes += 3; body.bytes += 420; // Native section/parent anchors.
     if (!body.visible) issue('empty-body', section.line);
     if (body.nodes > P.sectionNodes || body.depth > P.depth || body.bytes > P.bodyBytes) issue('section-body-limit', section.line);
-    sections.push({ heading: section.heading, line: section.line, aliases: section.aliases, nodes: body.nodes, estimatedBodyBytes: body.bytes });
+    sections.push({ heading: section.heading, line: section.line, aliases: section.aliases,
+      aliasOccurrences: section.aliasOccurrences, nodes: body.nodes, estimatedBodyBytes: body.bytes });
     section = null;
   }
   for (let i = 0; i < tokens.length; i++) {
@@ -249,7 +250,7 @@ export function validateNote(input, { existing, generated = false, kind = 'note'
         const slug = [topic, heading].filter(Boolean).map(headingSlug).join('/');
         if (slugs.has(slug)) issue('duplicate-section-id', line); slugs.add(slug);
         if (!topic) issue('parentless-section', line, generated ? 'error' : 'warning');
-        section = { heading, line, aliases: [], tokens: [], started: false, aliasSeen: false };
+        section = { heading, line, aliases: [], aliasOccurrences: [], tokens: [], started: false, aliasSeen: false };
       }
       i += 2; continue;
     }
@@ -264,7 +265,10 @@ export function validateNote(input, { existing, generated = false, kind = 'note'
       const values = parseAliasValues(match[2]);
       if (values.some(({ key }) => !key)) issue('malformed-alias', line);
       const seen = new Set();
-      for (const { value, key } of values) {
+      for (const { raw, value, key } of values) {
+        // Keep the authored spelling for consolidation. Existing diagnostics
+        // and preservation checks still use one alias per normalized key.
+        section.aliasOccurrences.push({ literal: raw.trim(), value });
         if (seen.has(key)) issue('duplicate-alias', line, 'warning');
         else { seen.add(key); section.aliases.push(value); }
         if (aliases.has(key) && aliases.get(key) !== section) issue('ambiguous-alias', line, 'warning');

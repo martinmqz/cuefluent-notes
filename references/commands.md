@@ -72,6 +72,75 @@ to the settings, scope or inspected inputs invalidates the snapshot. On
 See [interpreting the report](notes.md#review-my-notes) and
 [inspection limits](limits.md#library-review-limits).
 
+### Preview a consolidation
+
+In Claude Code or Codex, call `cuefluent_preview_consolidation` with the
+same directory project, read scope, filters, permissions and `snapshot` as
+`cuefluent_review_library`. Use the actual snapshot in place of the example
+placeholder. Supply the complete decisions for one alternative.
+
+```json
+{
+  "projectId": "example-project",
+  "snapshot": "<returned review snapshot>",
+  "decisions": [
+    { "target": "meetings/trial.md", "action": "consolidate", "destination": "guides/rollout.md" }
+  ],
+  "candidate": {
+    "target": "guides/rollout.md",
+    "content": "# Rollout\n\n## Verification\n<!-- aliases: REL-72 -->\nSam owns the [retest](../meetings/trial.md#checks). Acceptance is pending.\n",
+    "summary": "Keep the retest owner and acceptance status together.",
+    "sources": [{ "type": "document", "ref": "../meetings/trial.md", "locator": "Checks" }]
+  },
+  "questions": [
+    { "query": "REL-72", "priority": "required", "fact": "Acceptance is pending.",
+      "expected": { "target": "guides/rollout.md", "section": 1, "heading": "Verification" } },
+    { "query": "REL-00", "priority": "miss" }
+  ],
+  "evidence": [
+    { "section": 1, "target": "meetings/trial.md", "originalSection": 2,
+      "heading": "Checks", "claim": "Sam owns the retest.", "required": true }
+  ]
+}
+```
+
+- Include one or more `consolidate` choices with the same destination.
+  Use `retain: true` for a mixed original. Other choices may be `keep` or
+  `review`. The destination cannot contribute to itself.
+- Supply direct-note content without a metadata header or request ID.
+  A new target must be provably absent in the authorized inventory.
+  For an edit, select the destination as well and include its inspected
+  whole-file `expectedHash` inside `candidate`. A dependency-only scan
+  cannot authorize an edit. Use relative links from the proposed file.
+- For a `required` lookup or an unrelated `control`, give the expected
+  selected or proposed target, one-based H2 position and exact heading.
+  For an expected `miss` or a proposed retirement (`retire`), omit
+  `expected`. Use the optional `fact` to record what a person must verify.
+- Map each evidence claim from a proposed H2 position to an original
+  selected note, one-based H2 position and heading. Optional `locator`
+  gives a concise location for manual verification. Keep these comparisons
+  outside the note.
+
+Each `previewed` page includes a `proposal`, status, coverage and totals.
+Repeat all arguments with `cursor` set to `next` until `next` is null.
+Group `parts` by `part`. Concatenate each group's `content` in order,
+checking contiguous UTF-8 byte ranges from `start` to exclusive `end`
+through `totalBytes`. Parse each assembled string as JSON once.
+
+| Part | Contents |
+| --- | --- |
+| `candidate`, `visible`, `additions` | Submitted proposal, visible Markdown string and citations the writer would append. |
+| `questions`, `evidence` | Submitted lookups and claim mappings in order. |
+| `terms` | Section owners, term groups, literal occurrences and lookup results. Join occurrences to section and term IDs within this proposal. |
+| `references` | Incoming and outgoing changes and evidence checks by zero-based input index. |
+
+To revise a candidate, choice or question, restart the comparison without
+a cursor. On `LIBRARY_REVIEW_CHANGED` or `DIRECT_NOTE_CONFLICT`, discard
+the prior pages, repeat the library review and reconcile the originals.
+On `LIBRARY_REVIEW_ARGUMENT`, check the scope and selections. Preserve
+the draft on any writer refusal. See [comparison guidance](notes.md#preview-a-consolidation)
+and [bounds](limits.md#consolidation-preview-limits).
+
 ### Repair previews
 
 `cuefluent_preview_repair(projectId, repairs, cursor?)` previews selected

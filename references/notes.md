@@ -300,6 +300,58 @@ to an approved location outside the scanned notes. Review creates no
 summary, edits no log or note, changes no desktop registration and makes no
 guarantee about ranking, speed, disk savings or recovery.
 
+## Preview a consolidation
+
+Use the [preview tool](commands.md#preview-a-consolidation) to compare a
+proposed handoff with updating a retained note. Review one destination at
+a time against the same inventory. Read the authorized originals and
+record the questions the summary must answer. Distinguish a completed
+check from a release still awaiting acceptance. Include decision dates,
+owners, open questions and evidence links when available.
+
+Start with the decisions the user needs to make.
+
+| Result | What to explain |
+| --- | --- |
+| Blocked | A required evidence location is missing. An unsafe destination, invalid input or writer refusal also stops the comparison. Preserve the originals and the complete draft. |
+| Needs review | Show gaps, lost aliases, competing terms, changed answers, facts to verify and unresolved links. Missing questions, evidence or coverage also need review. |
+| Static checks complete | The supplied checks completed within the inspected scope. Confirm that each claim follows from its source. |
+
+**Desktop search is unchecked in every case.** The plugin compares
+literal spellings and normalized heading, heading-path and alias keys.
+An alias may be gone even if an identical heading remains. Check where
+each important lookup would lead and whether the answer text changed.
+Keep expected misses, unrelated controls and proposed retirements visible.
+A unique static match cannot establish desktop ranking, corpus membership
+or a correct answer. A null rank means no search was run. Flag competition
+while both notes coexist, even if the projected view has a single owner.
+An ambiguous transfer means the occurrences cannot be paired reliably.
+If `competitors` is `unchecked`, the counts cover selected sections only.
+Proposed terms and guessed lookups cannot reveal a restricted note's keys.
+
+Show all three scenarios side by side. `before` counts the inspected
+readable files. `coexistence` adds the new summary or replaces its
+existing destination once. `projected` also excludes whole contributing
+notes from the modeled search set. A retained mixed note stays in all
+three. Inspected logs contribute to file counts and incoming references
+only. Counts include no assumption about existing desktop exclusions.
+Distinguish authored bytes from estimates with writer-managed metadata.
+Only the proposed creation or edit would change files in a later save.
+
+Show the visible candidate, exact alias changes and actual source additions.
+Check both links and document sources relative to the final referring file,
+including inbound links to edited headings. Keep originals available as
+evidence even when omitted from projected search. Explain unchecked
+references separately from broken ones. A verified evidence row checks
+section locations. Read the passage to verify the claim. A supplied
+locator requires a manual check even if the section matches. Never fetch
+a URL or open an attachment for this check.
+
+This preview creates no run, retained draft or log entry. Generated IDs
+and timestamps remain pending. A later save needs its own request and
+the project's saving mode still applies. A preview grants no authority
+to edit aliases, change visibility, archive or remove any original.
+
 ## Checking notes
 
 `cuefluent_check_notes` describes what a project's notes carry; it changes nothing.

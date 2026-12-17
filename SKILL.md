@@ -106,6 +106,28 @@ separate `cuefluent_review_note` tool.
    notes. A review authorizes no save, repair, tracking, processing, search
    change, move or deletion.
 
+## Preview a consolidation
+
+When the user wants to compare a proposed summary or update, use
+`cuefluent_preview_consolidation` after the library review. This is
+read-only in both saving modes and works with directory destinations.
+
+1. Read the selected originals. Agree on important lookups, their intended
+   answers and the evidence to keep. Preserve unrelated content, uncertainty
+   and open work. Prepare one complete candidate per comparison.
+2. Repeat the authorized scope, snapshot and choices for that destination.
+   Follow the [input and paging instructions](references/commands.md#preview-a-consolidation).
+   Use the same questions and originals to compare alternatives. Restart
+   after drift. Never widen the scope or enable log reads to clear a warning.
+3. Follow the [comparison guide](references/notes.md#preview-a-consolidation).
+   Lead with missing evidence, changed answers and competing terms. Show
+   the proposed visible text, aliases and source additions separately.
+   Explain the counts with originals present and with selected originals
+   excluded from search. Always report that desktop search is unchecked.
+4. Stop at the comparison. A proposal identifies the preview only. Saving a
+   note requires a separate explicit request and the usual direct-note flow.
+   Leave visibility, originals, logs and archives unchanged.
+
 ## Check notes
 
 Example: "Check these notes for metadata problems."

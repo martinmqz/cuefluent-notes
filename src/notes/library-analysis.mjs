@@ -2,7 +2,7 @@ import { hash } from 'node:crypto';
 import path from 'node:path';
 import { isMarkdownPath } from '../core/note-path.mjs';
 import { inspectNoteDetails } from './doctor.mjs';
-import { decodeEntities, headingSlug, htmlParts } from './markdown.mjs';
+import { decodeEntities, headingSlug, htmlParts, matchAliasComment } from './markdown.mjs';
 import { isLocalSourceReference, lineStarts } from './metadata.mjs';
 
 // Keep analysis internal. In particular, a reference can name a private file
@@ -79,7 +79,7 @@ export function analyzeLibraryNote(bytes) {
 
   const tokens = syntax.env.sourceTokens ?? syntax.tokens;
   const starts = lineStarts(source), nextSlug = headingIndex(), text = [];
-  let section = null, parent = '', comparable = false, limitReached = false;
+  let section = null, parent = '', topic = '', bodyStart = 0, comparable = false, limitReached = false;
   // A repeated reference definition can expand to far more than the source.
   let remaining = 2 * 1024 * 1024;
   function reference(kind, value, line) {
@@ -105,6 +105,10 @@ export function analyzeLibraryNote(bytes) {
     const start = starts[section.line - 1];
     while (end > start && ['\r', '\n'].includes(source[end - 1])) end--;
     section.fingerprint = hash('sha256', source.slice(start, end).replace(/\r\n?/g, '\n'));
+    // Preserve table cells, strikethroughs and other meaningful structure.
+    // Omit just the heading, leading blank lines and active alias directive.
+    while (bodyStart < end && ['\r', '\n'].includes(source[bodyStart])) bodyStart++;
+    section.answer = hash('sha256', source.slice(bodyStart, end).replace(/\r\n?/g, '\n'));
   }
   let inLink = false, inFootnote = false, line = 1;
   for (const [index, token] of tokens.entries()) {
@@ -117,16 +121,24 @@ export function analyzeLibraryNote(bytes) {
         finish(starts[line - 1]);
         if (token.tag === 'h1') {
           result.title ??= heading;
+          topic = heading;
           parent = slug;
           section = null;
         } else {
-          section = { heading, line, fingerprint: null, anchors: [slug, parent].filter(Boolean) };
+          // The H1 stays active for all child paths. Only its first H2
+          // receives the parent's navigable fragment.
+          const validated = validation.sections[result.sections.length];
+          section = { topic, heading, line, aliases: validated?.aliasOccurrences ?? [],
+            fingerprint: null, answer: null, anchors: [slug, parent].filter(Boolean) };
+          bodyStart = starts[token.map[1]] ?? source.length;
           result.sections.push(section);
           parent = '';
           comparable = validation.valid;
         }
       } else if (slug && section && !inFootnote) section.anchors.push(slug);
     }
+    if (section && token.type === 'html_block' && token.level === 0 && token.map && matchAliasComment(token.content))
+      bodyStart = starts[token.map[1]] ?? source.length;
     if (token.type === 'code_block' || token.type === 'fence') text.push(token.content);
     if (token.type === 'inline') text.push(visibleInline(token.children ?? []));
     if (token.type !== 'inline' && token.type !== 'html_block') continue;
