@@ -49,7 +49,7 @@ export function inspectNoteHealth(input) {
 
 /** Internal only. Library review and diagnostics share the same parse of the
  * inspected bytes. Never expose this source, syntax or header in a report. */
-export function inspectNoteDetails(input) {
+export function inspectNoteDetails(input, { inlineOffsets } = {}) {
   const findings = [];
   const add = (code, count, bytes, items) => { if (count) findings.push({ code, count, bytes, items }); };
   const empty = { id: null, headerBytes: 0, aliasBytes: 0, sections: 0, aliases: [], sources: { document: 0, session: 0 } };
@@ -58,7 +58,7 @@ export function inspectNoteDetails(input) {
   catch (error) {
     return { health: unreadableNoteHealth(error.code, input?.byteLength ?? 0) };
   }
-  const syntax = parseMarkdown(source), validation = validateNote(source, { syntax }), metadata = validation.metadata ?? inspectMetadata(source, syntax);
+  const syntax = parseMarkdown(source, { inlineOffsets }), validation = validateNote(source, { syntax }), metadata = validation.metadata ?? inspectMetadata(source, syntax);
   const errors = [...new Set(validation.diagnostics.filter(item => item.severity === 'error' && item.code !== 'metadata-invalid').map(item => item.code))];
   add('note-invalid', errors.length, 0, errors.map(reason => ({ reason })));
   if (metadata.status === 'invalid') add('metadata-invalid', 1, 0, metadata.diagnostics.map(reason => ({ reason })));

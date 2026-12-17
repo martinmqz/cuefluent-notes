@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isMarkdownPath } from '../core/note-path.mjs';
 import { inspectNoteDetails } from './doctor.mjs';
 import { decodeEntities, headingSlug, htmlParts } from './markdown.mjs';
-import { lineStarts } from './metadata.mjs';
+import { isLocalSourceReference, lineStarts } from './metadata.mjs';
 
 // Keep analysis internal. In particular, a reference can name a private file
 // or URL. The public report describes matches against authorized paths only.
@@ -11,6 +11,19 @@ const fileHint = /(?:^|[\s([{"'`])([^\s()[\]{}"'`<>]+\.(?:md|markdown))(?=$|[#\s
 const identifier = /(?<![\p{L}\p{N}_])(?:[A-Z][A-Z0-9]{0,15}-\d{1,14}|[A-Z]{2,10}\d{5,14}|(?:PR |#)\d{1,14}|\d{5,14})(?![\p{L}\p{N}_])/giu;
 const referenceLimit = 4096;
 const idLimit = 1024;
+
+// Inline tokens and HTML parts arrive in source order. Walk each normalized
+// block once, counting physical breaks before decoding any HTML entities.
+function sourceLines(content, first) {
+  let line = first, next = content.indexOf('\n');
+  return offset => {
+    while (next !== -1 && next < offset) {
+      line++;
+      next = content.indexOf('\n', next + 1);
+    }
+    return line;
+  };
+}
 
 /** Only Markdown headings receive portable anchors. The reader uses the
  * rendered inline text, including image alt text, and one sequence of slugs
@@ -40,7 +53,8 @@ function headingIndex() {
  * interpretation of unknown headers. Every reference occurrence is kept,
  * including repeated targets of log entries and reference-style links. */
 export function analyzeLibraryNote(bytes) {
-  const { health, source, syntax, metadata, validation } = inspectNoteDetails(bytes);
+  const inlineOffsets = new WeakMap();
+  const { health, source, syntax, metadata, validation } = inspectNoteDetails(bytes, { inlineOffsets });
   const header = metadata?.status === 'supported' ? metadata.value : null;
   const result = { health, title: null, sections: [], ids: [], references: [], gaps: [], searchText: '',
     created: header?.created ?? null, updated: header?.updated ?? null, log: header?.type === 'log' };
@@ -76,9 +90,13 @@ export function analyzeLibraryNote(bytes) {
     remaining -= value.length;
     result.references.push({ kind, value, line });
   }
-  function hints(content, line) {
+  function hints(content, line, position) {
     if (inLink || limitReached) return;
-    for (const match of content.matchAll(fileHint)) reference('hint', match[1], line);
+    for (const match of content.matchAll(fileHint)) {
+      const start = match.index + match[0].length - match[1].length;
+      reference('hint', match[1], position ? position(start) : line);
+      if (limitReached) break;
+    }
   }
   function finish(end) {
     // Include the heading, dates, aliases and all authored Markdown. A section
@@ -112,25 +130,37 @@ export function analyzeLibraryNote(bytes) {
     if (token.type === 'code_block' || token.type === 'fence') text.push(token.content);
     if (token.type === 'inline') text.push(visibleInline(token.children ?? []));
     if (token.type !== 'inline' && token.type !== 'html_block') continue;
+    const lineAt = sourceLines(token.content, line);
     for (const child of token.children ?? [token]) {
+      const offset = inlineOffsets.get(child) ?? 0;
+      const childLine = lineAt(offset);
       if (child.meta?.label || child.type === 'footnote_ref') comparable = false;
       if (child.type === 'link_open') {
-        reference('link', child.attrGet('href'), line); inLink = true;
+        reference('link', child.attrGet('href'), childLine); inLink = true;
       } else if (child.type === 'link_close') inLink = false;
-      else if (child.type === 'image') reference('image', child.attrGet('src'), line);
-      else if (child.type === 'text' || child.type === 'code_inline') hints(child.content, line);
-      else if (child.type === 'html_block' || child.type === 'html_inline') {
+      else if (child.type === 'image') reference('image', child.attrGet('src'), childLine);
+      else if (child.type === 'text') hints(child.content, childLine);
+      else if (child.type === 'code_inline') {
+        // CommonMark folds each break into one space and can trim one
+        // padding space from both ends. Locate the matching closing run.
+        const start = offset + child.markup.length;
+        const padding = token.content.startsWith(child.markup, start + child.content.length) ? 0 : 1;
+        hints(child.content, childLine, index => lineAt(start + padding + index));
+      } else if (child.type === 'html_block' || child.type === 'html_inline') {
+        const htmlLine = sourceLines(child.content, childLine);
         for (const part of htmlParts(child.content)) {
           if (part.text?.trim()) {
-            const prose = decodeEntities(part.text);
-            text.push(prose); hints(prose, line);
+            const first = htmlLine(part.offset);
+            const lines = part.text.split('\n').map(decodeEntities);
+            text.push(lines.join('\n'));
+            for (const [i, prose] of lines.entries()) hints(prose, first + i);
           }
           if (!part.tag) continue;
           if (/^<a\b/i.test(part.tag)) inLink = true;
           if (/^<\/a\b/i.test(part.tag)) inLink = false;
-          for (const { name, value } of part.attributes) {
-            if (name === 'href' && /^<a\b/i.test(part.tag)) reference('link', decodeEntities(value), line);
-            if (name === 'src' && /^<img\b/i.test(part.tag)) reference('image', decodeEntities(value), line);
+          for (const { name, value, offset } of part.attributes) {
+            if (name === 'href' && /^<a\b/i.test(part.tag)) reference('link', decodeEntities(value), htmlLine(offset));
+            if (name === 'src' && /^<img\b/i.test(part.tag)) reference('image', decodeEntities(value), htmlLine(offset));
           }
         }
       }
@@ -155,9 +185,12 @@ export function resolveLibraryReference(from, { kind, value }) {
   const unresolved = { kind: 'unresolved' };
   if (kind === 'hint' || !value || value.length > 32768 || value !== value.trim()) return unresolved;
   if (/^(?:https?:\/\/|mailto:)/i.test(value)) return { kind: 'external' };
-  if (/^(?:[\/~]|file:)/i.test(value)) return unresolved;
-  if (kind === 'source' && !/[\\/.#?%:]/.test(value)) return { kind: 'external' };
+  if (isLocalSourceReference(value)) return unresolved;
   const split = value.indexOf('#'), file = split === -1 ? value : value.slice(0, split);
+  // A document ref may just describe supplied material. Only path syntax,
+  // an encoded component or a filename suffix suggests a local dependency.
+  if (kind === 'source' && file && !/[\\/]|%[\da-f]{2}|^\.\.?$|\.[\p{L}\p{N}_+-]+$/iu.test(file.split('?', 1)[0]))
+    return { kind: 'external' };
   if (file.includes('?')) return unresolved;
   try {
     const fragment = split < 0 ? null : decodeURIComponent(value.slice(split + 1)) || null;

@@ -76,6 +76,23 @@ test('review includes healthy and mixed notes, separates protected logs, and mak
   assert.deepEqual(await snapshotTree(f.root), before);
 });
 
+test('review separates descriptive citations from local evidence without raising a false review warning', async t => {
+  const f = await fixture(t);
+  const sources = ['Book: C: A Reference Manual', 'work/note.md#evidence', 'diagram.svg'].map(ref => ({ type: 'document', ref }));
+  await f.write('guide.md', generated('guide', plain('Guide', 'Consult the supporting evidence.'), undefined, { sources }));
+  await f.write('work/note.md', plain('Record'));
+  await f.write('diagram.svg', '<svg/>');
+  await f.write('logs/2026.md', plain('History', 'Started the project.'));
+  const result = await f.review({ logs: true });
+  const guide = result.notes.find(item => item.target === 'guide.md');
+  assert.equal(guide.relations.outgoing.external, 1);
+  assert.equal(guide.relations.outgoing.sources, 2);
+  assert.equal(guide.relations.outgoing.attachments, 1);
+  assert.equal(result.relations.unresolvedReferences, 0);
+  assert.equal(guide.suggestion.action, 'keep');
+  assert.doesNotMatch(JSON.stringify(result), /A Reference Manual/);
+});
+
 test('one snapshot supports distinct summaries, in-place edits, protected content and recomputed dependencies', async t => {
   const f = await library(t), { snapshot } = await f.review({ logs: true });
   const trial = decisions => f.review({ logs: true, snapshot, decisions });

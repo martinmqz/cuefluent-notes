@@ -74,6 +74,45 @@ test('relative links use the referring folder, decode components once, and never
     assert.deepEqual(resolve(value), { kind: 'unresolved' }, value);
 });
 
+test('descriptive citations can contain punctuation without becoming local dependencies', () => {
+  for (const value of ['Book: C: A Reference Manual', 'Review #42', 'Transcript, vol. 2', 'Ready? 80% complete', 'Notes (v1.2)'])
+    assert.deepEqual(resolve(value, 'source'), { kind: 'external' }, value);
+  assert.deepEqual(resolve('Plan v1.2.md#status', 'source'), { kind: 'note', target: 'meetings/Plan v1.2.md', fragment: 'status' });
+  assert.deepEqual(resolve('Diagram%2Esvg', 'source'), { kind: 'attachment', target: 'meetings/Diagram.svg', fragment: null });
+  for (const value of ['../../outside.md', 'C:legacy', 'file:///guide.md', 'bad%2Fpath.md', 'bad.md?query', './no-extension', '#fragment'])
+    assert.deepEqual(resolve(value, 'source'), { kind: 'unresolved' }, value);
+  assert.deepEqual(resolve('Book: C: A Reference Manual'), { kind: 'unresolved' });
+});
+
+test('multiline paragraphs locate each reference at its use, including after wrapped markup', () => {
+  const lines = ['# Field guide', '', '## Results', '', '[One](one.md)', '[Two][ref]  ', '![Chart](map.png)',
+    'See hint.md and [again][ref]', 'Text <span', 'title="details">inside.md</span> [end](end.md)',
+    '![two', 'lines](photo.jpg) after.md', '[wrapped](', 'next.md', ') [last](last.md)', '', '[ref]: two.md'];
+  for (const newline of ['\n', '\r\n', '\r']) {
+    const { references } = analyzeLibraryNote(lines.join(newline));
+    assert.deepEqual(references.map(({ value, line }) => [value, line]), [
+      ['one.md', 5], ['two.md', 6], ['map.png', 7], ['hint.md', 8], ['two.md', 8], ['inside.md', 10],
+      ['end.md', 10], ['photo.jpg', 11], ['after.md', 12], ['next.md', 13], ['last.md', 15],
+    ]);
+  }
+});
+
+test('code hints keep their own lines when a code span folds whitespace', () => {
+  const text = '# Title\n## Details\nSee `one.md\ntwo.md` and `\nthree.md ` [end](end.md).';
+  assert.deepEqual(analyzeLibraryNote(text).references.map(({ value, line }) => [value, line]),
+    [['one.md', 3], ['two.md', 4], ['three.md', 5], ['end.md', 5]]);
+});
+
+test('HTML references and prose use physical source lines even across comments, attributes and entities', () => {
+  const lines = ['# Field guide', '## Results', '<div>', 'One.md', 'Two.md &#10; Same.md', '<!--', 'ignore.md -->',
+    '<a href="target.md">skip.md</a>', '<img', '  src="photo.png">', 'Last.md', '</div>'];
+  const { references } = analyzeLibraryNote(lines.join('\r\n'));
+  assert.deepEqual(references.map(({ kind, value, line }) => [kind, value, line]), [
+    ['hint', 'One.md', 4], ['hint', 'Two.md', 5], ['hint', 'Same.md', 5],
+    ['link', 'target.md', 8], ['image', 'photo.png', 10], ['hint', 'Last.md', 11],
+  ]);
+});
+
 test('link occurrences, images and prose hints stay distinct; no hidden comment or code example is a link', () => {
   const text = '# Activity\n## Results\n- [Report.md](../docs/Report.md)\n- [Again][same]\n\n[same]: ../docs/Report.md\n\n' +
     'See Old.md or tasks/new.markdown. ![Alt](photo.png)\n\n<a href="more.md">more.md</a> <img src="icon.svg">\n\n' +

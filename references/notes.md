@@ -251,10 +251,12 @@ notes and explains what should stay easy to find.
 Check relative links against the exact spelling in the inspected inventory.
 A missing heading, ambiguous basename, path outside scope or unresolved
 attachment needs review. A prose mention is a hint. A shared attachment
-index identifies a file only within this report. Header citations are counted
-across source pages. Their reference can establish a local link without
-revealing a private locator. The tool never opens an attachment, requests
-a URL or follows a link into a wider scope.
+index identifies a file only within this report. Body references point to
+the line of use, including the attribute line for an HTML link or image.
+Header citations use the source index across source pages. A relative path
+can establish a local link without revealing a private locator. Descriptive
+citations such as `Book: C: A Reference Manual` count as external. The tool
+never opens an attachment, requests a URL or follows a link into a wider scope.
 
 Exact H2 matches include the heading and authored Markdown, with line endings
 normalized and trailing empty lines ignored. Different owners or dates can
