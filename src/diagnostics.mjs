@@ -94,7 +94,7 @@ const DEFAULT = ['Cuefluent could not complete this operation.', 'Keep existing 
 const GUIDANCE = new Map(TABLE.flatMap(([codes, message, recovery]) => codes.map(code => [code, [message, recovery]])));
 /** The codes the table explains, for the check that each is still raised. */
 export const GUIDED_CODES = Object.freeze([...GUIDANCE.keys()]);
-export const NOTE_TOOL_NAMES = Object.freeze(['cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes', 'cuefluent_review_library', 'cuefluent_preview_repair', 'cuefluent_repair_notes',
+export const NOTE_TOOL_NAMES = Object.freeze(['cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes', 'cuefluent_review_library', 'cuefluent_preview_consolidation', 'cuefluent_preview_repair', 'cuefluent_repair_notes',
   'cuefluent_create_note', 'cuefluent_update_note', 'cuefluent_review_note', 'cuefluent_save_note', 'cuefluent_skip_note']);
 const TOOL_NAMES = new Set(['cuefluent_control', 'cuefluent_invocation', 'cuefluent_setup', 'cuefluent_status', ...NOTE_TOOL_NAMES]);
 const data = (value, key) => value !== null && (typeof value === 'object' || typeof value === 'function') ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;

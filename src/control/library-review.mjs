@@ -44,7 +44,7 @@ function text(value, max) {
   if (typeof value !== 'string' || !value.trim() || value.length > max || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) invalid();
   return value;
 }
-function relative(value, folder = false) {
+export function relative(value, folder = false) {
   assertRelativeName(text(value, name.maxLength));
   const parts = value.split('/');
   if ((!folder && !isMarkdownPath(value)) || targetKey(parts[0]) === 'logs' || parts.some(excludedInspectionFolder) ||
@@ -80,7 +80,7 @@ function choice(input) {
 
 /** Copy only advertised inert fields. The connector and the CLI share this
  * boundary, including when no private store is configured. */
-function argumentsFor(input) {
+export function libraryArguments(input) {
   const { properties, required } = LIBRARY_REVIEW_SCHEMA;
   const args = fields(input, required, Object.keys(properties), invalid);
   for (const [key, rule] of Object.entries(properties)) {
@@ -124,9 +124,9 @@ function page(report, snapshot, identity, start) {
   return result;
 }
 
-export async function reviewLibrary(store, input, { skillVersion, limits } = {}) {
-  const { scope, decisions, cursor, snapshot: expected } = argumentsFor(input);
-  if (!store) return { state: 'unconfigured', message: 'Set up a note destination first.' };
+/** Both read-only comparisons must use the exact same authorization boundary
+ * and inventory. Check settings once more before returning any result. */
+export async function inspectLibrary(store, { scope, decisions, cursor, snapshot: expected }, { skillVersion, limits, revalidate = false } = {}) {
   const before = await readSettings(store);
   const project = before.value.projects.find(item => item.id === scope.projectId);
   if (!project) fail('PROJECT_UNCONFIGURED', 'The project is not configured.');
@@ -138,10 +138,20 @@ export async function reviewLibrary(store, input, { skillVersion, limits } = {})
   if ((expected && !expected.startsWith(boundary + ':')) || (cursor && priorSelection !== selection)) changed();
   const single = project.destination.kind === 'file';
   if (single && (scope.folder || scope.dependencies || scope.logs)) invalid();
-  const scan = await scanLibrary(project, { ...scope, skillVersion, limits });
+  const scan = await scanLibrary(project, { ...scope, skillVersion, limits, revalidate });
   const snapshot = boundary + ':' + scan.fingerprint;
   if ((expected && expected !== snapshot) || (cursor && priorInventory !== scan.fingerprint)) changed();
-  const report = buildLibraryReport(scan, scope, decisions, single);
-  if ((await readSettings(store)).hash !== before.hash) changed();
-  return page(report, snapshot, selection + ':' + scan.fingerprint, Number(offset ?? 0));
+  async function verifySettings() {
+    if ((await readSettings(store)).hash !== before.hash) changed();
+  }
+  return { project, single, scan, snapshot, selection, offset: Number(offset ?? 0), verifySettings };
+}
+
+export async function reviewLibrary(store, input, options) {
+  const args = libraryArguments(input);
+  if (!store) return { state: 'unconfigured', message: 'Set up a note destination first.' };
+  const { single, scan, snapshot, selection, offset, verifySettings } = await inspectLibrary(store, args, options);
+  const report = buildLibraryReport(scan, args.scope, args.decisions, single);
+  await verifySettings();
+  return page(report, snapshot, selection + ':' + scan.fingerprint, offset);
 }

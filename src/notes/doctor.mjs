@@ -65,7 +65,8 @@ export function inspectNoteDetails(input, { inlineOffsets } = {}) {
   if (metadata.status === 'unsupported') add('metadata-unsupported', 1, size(metadata.raw), []);
   const result = { status: metadata.status, bytes: size(source), ...empty, sources: { document: 0, session: 0 }, findings };
   if (metadata.raw !== null) result.headerBytes = size(metadata.raw);
-  if (metadata.status !== 'invalid') result.aliasBytes = size(noteContent(source, metadata)) - size(reviewNoteContent(source, metadata, syntax));
+  const visible = metadata.status === 'invalid' ? null : reviewNoteContent(source, metadata, syntax);
+  if (visible !== null) result.aliasBytes = size(noteContent(source, metadata)) - size(visible);
 
   if (metadata.status === 'supported') {
     const value = metadata.value, sources = value.sources ?? [];
@@ -111,7 +112,7 @@ export function inspectNoteDetails(input, { inlineOffsets } = {}) {
   }
   const repeated = [...grouped(result.aliases.map(item => [item.key, item])).values()].filter(items => items.length > 1).flat();
   add('alias-in-note', repeated.length, 0, repeated.map(({ alias, heading, line }) => ({ alias, heading, line })));
-  return { health: result, source, syntax, metadata, validation };
+  return { health: result, source, visible, syntax, metadata, validation };
 }
 
 function grouped(pairs) {

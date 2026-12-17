@@ -38,8 +38,12 @@ or a newer Node 26 patch must be the Node the client launches; see
    alias comments, and is applied only when you ask.
 5. Ask **"Review my notes from the last project. Which answers should I
    keep searchable?"** The [read-only review](references/notes.md#review-my-notes)
-   identifies overlapping notes, traces links and lets you compare possible
-   summaries. It leaves the files and your desktop Library unchanged.
+   identifies overlapping notes and traces links. Then ask **"Preview a
+   handoff. Would the release ID still lead to the right answer?"**
+   [Compare a new summary with an edit](references/notes.md#preview-a-consolidation)
+   to spot missing aliases, competing answers and broken evidence links.
+   The preview leaves your files and desktop Library unchanged. Check the
+   actual result order in Cuefluent.
 
 Automatic tracking includes existing and new chats from their next prompt after
 it is enabled. Earlier history stays excluded, and explicit untrack opt-outs remain.
