@@ -88,6 +88,42 @@ test('resolved links and citations can lead to different answers under unchanged
   assert.equal(unchanged.needsReview, false);
 });
 
+test('a whole-note citation follows decisions beyond the first section without changing ordinary link behavior', () => {
+  const brief = decision => file('brief.md', content(`Overview.\n\n## Decision\n\n${decision}`));
+  const old = brief('Approved.'), draft = brief('Rejected.');
+  const links = file('links.md', generated('[Overview](brief.md)', ['brief.md', 'brief.md#report']));
+  const result = compare([links, old], draft);
+  assert.equal(result.needsReview, true);
+  assert.equal(result.incoming.after.resolved, 3);
+  assert.equal(result.incoming.retargeted, 1);
+  assert.equal(result.incoming.unchanged, 2);
+  const citation = result.records.find(row => row.after.sourceIndex === 0);
+  assert.equal(citation.change, 'retargeted');
+  assert.equal(citation.answerChanged, true);
+  assert.equal(citation.after.relatedLine, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /Approved|Rejected|[a-f0-9]{64}/);
+
+  const restricted = compare([{ ...links, selected: false }, old], draft);
+  assert.equal(restricted.needsReview, true);
+  assert.equal(restricted.incoming.retargeted, 1);
+  assert.deepEqual(restricted.records, []);
+});
+
+test('a whole-note citation ignores writer metadata and hidden alias changes', () => {
+  const links = file('links.md', generated('Evidence.', ['brief.md']));
+  const original = generated('Approved.', ['Meeting notes']);
+  const old = file('brief.md', original);
+  for (const text of ['Approved.', '<!-- aliases: Decision -->\nApproved.']) {
+    const updated = preserveMetadata(original, content(text), {
+      ...options, updated: '2026-11-02T11:11:11Z', sources: [source('Verification record')],
+    }).bytes;
+    const result = compare([links, old], file('brief.md', updated));
+    assert.equal(result.incoming.unchanged, 1);
+    assert.equal(result.needsReview, false);
+    assert.equal(result.records.find(row => row.direction === 'incoming').answerChanged, false);
+  }
+});
+
 test('a link to an edited section whose visible answer cannot be compared needs review', () => {
   const brief = text => file('brief.md', content(`[${text}][ref]\n\n[ref]: https://example.invalid`));
   const links = file('links.md', content('[Brief](brief.md#report)'));

@@ -340,7 +340,10 @@ Only the proposed creation or edit would change files in a later save.
 
 Show the visible candidate, exact alias changes and actual source additions.
 Check both links and document sources relative to the final referring file,
-including inbound links to edited headings. Keep originals available as
+including inbound links to edited headings. A document citation without
+a fragment covers the entire note. Changes to its visible Markdown require
+review, including edits in later sections. An ordinary link without a
+fragment still leads to the first section. Keep originals available as
 evidence even when omitted from projected search. Explain unchecked
 references separately from broken ones. A verified evidence row checks
 section locations. Read the passage to verify the claim. A supplied

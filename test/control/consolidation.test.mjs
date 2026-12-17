@@ -159,6 +159,28 @@ test('completion requires coverage and a checked map, and a missing required sec
   assert.equal((await f.preview({ ...input, evidence })).status, 'blocked');
 });
 
+test('an incoming whole-note citation requires review when only a later decision changes', async t => {
+  const f = await fixture(t);
+  const target = 'summary.md';
+  const original = '# Rollout\n\n## Overview\nSam completed the review.\n\n## Decision\nApproved.\n';
+  await f.write(target, original);
+  await f.write('logs/year.md', '# Activity\n\n## Events\nNo changes.\n');
+  await f.write('guide.md', createGeneratedNote('# Guide\n\n## Release\nSee the rollout.\n', {
+    id: randomUUID(), now: '2026-10-01T00:00:00Z', skillVersion,
+    metadata: { sources: [{ type: 'document', ref: target }] },
+  }));
+  const input = await f.request({ logs: true }, target);
+  input.decisions[0].retain = true;
+  input.questions = [{ query: 'Overview', priority: 'control', expected: { target, section: 1, heading: 'Overview' } }];
+  input.candidate = { target, content: original, expectedHash: hashBytes(original), summary };
+  assert.equal((await f.preview(input)).status, 'complete');
+  input.candidate.content = original.replace('Approved.', 'Rejected.');
+  const page = await f.preview(input);
+  assert.equal(page.terms.needsReview, false);
+  assert.equal(page.references.incoming.retargeted, 1);
+  assert.equal(page.status, 'needs-review');
+});
+
 test('protects table structure and struck-out decisions even when the same words remain', async t => {
   const f = await fixture(t);
   for (const [before, after] of [

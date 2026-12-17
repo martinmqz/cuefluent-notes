@@ -27,11 +27,11 @@ function inspect(reference, resolved, target, area) {
     return { status: 'resolved' };
   }
   if (!usable(target)) return { status: 'unchecked', reason: 'unavailable' };
-  const section = librarySectionForFragment(target.analysis, resolved.fragment);
-  if (resolved.fragment && !section) return { status: 'unresolved', reason: 'missing-heading' };
   // A file citation without a fragment addresses the whole document. A
   // reader opening a link without a fragment lands on the first section.
-  if (!resolved.fragment && reference.kind === 'source') return { status: 'resolved' };
+  if (!resolved.fragment && reference.kind === 'source') return { status: 'resolved', wholeDocument: true };
+  const section = librarySectionForFragment(target.analysis, resolved.fragment);
+  if (resolved.fragment && !section) return { status: 'unresolved', reason: 'missing-heading' };
   return section ? { status: 'resolved', section } : { status: 'unchecked', reason: 'unavailable' };
 }
 
@@ -151,8 +151,11 @@ export function compareReferences({ files, candidate, leaving = new Set(), evide
     // A duplicate slug can still resolve after an edit yet now lead to a
     // different answer. Never use a changed line number as proof of a move.
     const prior = before?.check.section, next = after?.check.section;
-    const compareAnswers = prior && next && prior !== next;
-    const answerChanged = compareAnswers && prior.answer && next.answer ? prior.answer !== next.answer : null;
+    const wholeDocument = before?.check.wholeDocument && after?.check.wholeDocument;
+    const compareAnswers = wholeDocument ? before.target !== after.target : prior && next && prior !== next;
+    const oldAnswer = wholeDocument ? before.target.analysis.documentAnswer : prior?.answer;
+    const newAnswer = wholeDocument ? after.target.analysis.documentAnswer : next?.answer;
+    const answerChanged = compareAnswers && oldAnswer && newAnswer ? oldAnswer !== newAnswer : null;
     const total = result[direction], change = classify(before, after, answerChanged);
     total[change]++;
     for (const [item, count] of [[before, total.before], [after, total.after]]) {

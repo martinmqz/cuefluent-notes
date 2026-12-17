@@ -54,7 +54,7 @@ function headingIndex() {
  * including repeated targets of log entries and reference-style links. */
 export function analyzeLibraryNote(bytes) {
   const inlineOffsets = new WeakMap();
-  const { health, source, syntax, metadata, validation } = inspectNoteDetails(bytes, { inlineOffsets });
+  const { health, source, visible, syntax, metadata, validation } = inspectNoteDetails(bytes, { inlineOffsets });
   const header = metadata?.status === 'supported' ? metadata.value : null;
   const result = { health, title: null, sections: [], ids: [], references: [], gaps: [], searchText: '',
     created: header?.created ?? null, updated: header?.updated ?? null, log: header?.type === 'log' };
@@ -77,6 +77,9 @@ export function analyzeLibraryNote(bytes) {
     return result;
   }
 
+  // A citation without a fragment covers all authored Markdown, including
+  // later sections and reference definitions. Keep the digest internal.
+  result.documentAnswer = hash('sha256', visible.replace(/\r\n?/g, '\n'));
   const tokens = syntax.env.sourceTokens ?? syntax.tokens;
   const starts = lineStarts(source), nextSlug = headingIndex(), text = [];
   let section = null, parent = '', topic = '', bodyStart = 0, comparable = false, limitReached = false;
