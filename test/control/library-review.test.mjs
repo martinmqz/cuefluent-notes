@@ -1,0 +1,316 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createProject } from '../../src/core/settings.mjs';
+import { initializeStore, readSettings, updateSettings } from '../../src/storage/store.mjs';
+import { createGeneratedNote } from '../../src/notes/index.mjs';
+import { reviewLibrary } from '../../src/control/library-review.mjs';
+import { createDirectNoteTools } from '../../src/control/direct-notes.mjs';
+import { createControlBridge } from '../../src/client/control-server.mjs';
+
+const skillVersion = '0.26.0';
+const plain = (title, body = 'The work is complete.') => `# ${title}\n\n## Evidence\n\n${body}\n`;
+const generated = (id, body, now = '2026-05-12T16:40:00Z', metadata = {}) => createGeneratedNote(body, { id, now, skillVersion, metadata });
+const choice = (target, destination = 'summary.md', retain = false) => ({ target, action: 'consolidate', destination, retain });
+const invalid = { code: 'LIBRARY_REVIEW_ARGUMENT' };
+const stale = { code: 'LIBRARY_REVIEW_CHANGED' };
+
+async function fixture(t, single = false) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'library-review-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'project'), notes = path.join(root, 'notes');
+  await fs.mkdir(cwd); await fs.mkdir(notes);
+  const project = createProject({ id: 'demo', root: cwd, destination: single
+    ? { kind: 'file', path: path.join(notes, 'only.md') } : { kind: 'directory', path: notes } });
+  const store = await initializeStore(path.join(root, 'private'), { schemaVersion: 1, projects: [project] });
+  async function write(name, body) {
+    const file = path.join(notes, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, body);
+    return file;
+  }
+  const review = (input = {}, limits) => reviewLibrary(store, { projectId: 'demo', ...input }, { skillVersion, limits });
+  return { root, notes, store, write, review };
+}
+async function snapshotTree(root) {
+  const paths = (await fs.readdir(root, { recursive: true })).sort();
+  return Promise.all(paths.map(async name => {
+    const file = path.join(root, name), stat = await fs.lstat(file, { bigint: true });
+    return [name, stat.ino, stat.size, stat.mtimeNs, stat.isFile() ? await fs.readFile(file) : null];
+  }));
+}
+
+async function library(t) {
+  const f = await fixture(t);
+  await f.write('guide.md', generated('guide', plain('Guide', 'Verify the configuration first.'), '2025-12-31T23:45:00Z'));
+  await f.write('mixed.md', plain('Mixed', '[Old](work/a.md#evidence)\n\n## Next\n\nStill open.'));
+  await f.write('work/a.md', generated('first', plain('ABC-120', '[Other](b.md) [Missing](unavailable.md)')));
+  await f.write('work/b.md', plain('ABC-1200', 'Confirmed in May.'));
+  await f.write('logs/2026.md', plain('History', '[One](../work/a.md) and [Again](../work/a.md#evidence)'));
+  return f;
+}
+
+test('review includes healthy and mixed notes, separates protected logs, and makes no filesystem changes', async t => {
+  const f = await library(t);
+  await fs.writeFile(path.join(f.root, 'desktop-settings.json'), '{}');
+  const before = await snapshotTree(f.root);
+  const result = await f.review({ logs: true });
+  assert.equal(result.state, 'reviewed');
+  assert.equal(result.uncheckedDependencies, false);
+  assert.deepEqual(Object.values(result.coverage).map(part => [part.state, part.inspected, part.total]),
+    [['complete', 4, 4], ['complete', 4, 4], ['complete', 1, 1]]);
+  assert.deepEqual(result.notes.map(row => row.target), ['guide.md', 'mixed.md', 'work/a.md', 'work/b.md']);
+  assert.deepEqual(result.notes.map(row => row.suggestion.action), ['keep', 'review', 'review', 'review']);
+  assert.equal(result.selection.healthy, 4);
+  assert.equal(result.selection.metadata.absent, 2);
+  assert.equal(result.protectedLogs.files, 1);
+  assert.equal(result.relations.logReferences, 2);
+  assert.equal(result.notes[2].relations.incoming.occurrences, 3);
+  assert.equal(result.notes[2].relations.outgoing.unresolved, 1);
+  assert.deepEqual(result.scenario.original, result.scenario.projected);
+  assert.equal(result.scenario.original.files, 5);
+  assert.equal(result.scenario.original.sections, 6);
+  assert.equal(result.next, null);
+  assert.deepEqual(await snapshotTree(f.root), before);
+});
+
+test('one snapshot supports distinct summaries, in-place edits, protected content and recomputed dependencies', async t => {
+  const f = await library(t), { snapshot } = await f.review({ logs: true });
+  const trial = decisions => f.review({ logs: true, snapshot, decisions });
+  const a = choice('work/a.md'), b = choice('work/b.md');
+  const one = await trial([a, b]);
+  assert.equal(one.snapshot, snapshot);
+  assert.deepEqual(one.scenario.projected, { files: 4, sections: null, bytes: null });
+  assert.equal(one.scenario.newSummaries, 1);
+  assert.equal(one.relations.affectedTargets, 1);
+  assert.equal(one.relations.affectedReferences, 3);
+  assert.equal(one.relations.internalReferences, 1);
+  const two = await trial([a, choice('work/b.md', 'second.md')]);
+  assert.equal(two.scenario.projected.files, 5);
+  const retained = await trial([{ target: a.target, action: 'keep' }, b]);
+  assert.equal(retained.relations.affectedReferences, 1);
+  assert.equal(retained.relations.internalReferences, 0);
+  assert.equal(retained.scenario.projected.files, 5);
+  const mixed = await trial([choice('mixed.md', 'guide.md', true), choice('work/b.md', 'guide.md')]);
+  assert.equal(mixed.scenario.existingEdits, 1);
+  assert.equal(mixed.scenario.newSummaries, 0);
+  assert.equal(mixed.scenario.projected.files, 4);
+  const omit = await trial([{ target: a.target, action: 'archive-candidate' }]);
+  assert.equal(omit.scenario.projected.sections, 5);
+  assert.equal(omit.scenario.projected.bytes, omit.scenario.original.bytes - omit.notes[2].bytes);
+  assert.deepEqual((await trial([])).scenario.projected, one.scenario.original);
+  await assert.rejects(trial([a, choice('summary.md')]), invalid);
+  await assert.rejects(trial([choice('work/a.md', b.target), b]), invalid);
+  await assert.rejects(trial([a, choice('work/b.md', 'SUMMARY.md')]), invalid);
+  await assert.rejects(trial([choice('outside.md')]), invalid);
+  await assert.rejects(trial([a, a]), invalid);
+  await assert.rejects(f.review({ snapshot, decisions: [a] }), stale);
+  await assert.rejects(f.review({ logs: true, decisions: [a] }), invalid);
+});
+
+test('folder, targets, exact ID, topic and update dates filter the authorized selection', async t => {
+  const f = await library(t);
+  const narrow = await f.review({ folder: 'work' });
+  assert.equal(narrow.selection.files, 2);
+  assert.equal(narrow.uncheckedDependencies, true);
+  assert.equal(narrow.coverage.dependencies.state, 'out-of-scope');
+  assert.equal(narrow.coverage.logs.state, 'out-of-scope');
+  assert.equal(narrow.protectedLogs, null);
+  assert.equal(narrow.notes[0].relations.incoming.occurrences, 0);
+  assert.equal(narrow.scenario.original.files, 2);
+  const target = { targets: ['work/a.md'], dependencies: true, logs: true };
+  const inbound = await f.review(target);
+  assert.equal(inbound.coverage.selection.total, 1);
+  assert.equal(inbound.coverage.dependencies.total, 4);
+  assert.equal(inbound.notes[0].relations.incoming.occurrences, 3);
+  assert.equal(inbound.scenario.original.files, 5);
+  assert.doesNotMatch(JSON.stringify(inbound), /mixed\.md|History|2026\.md|unavailable\.md|guide\.md/);
+  assert.deepEqual((await f.review({ id: 'abc-120' })).notes.map(row => row.target), ['work/a.md']);
+  assert.deepEqual((await f.review({ id: 'first' })).notes.map(row => row.target), ['work/a.md']);
+  assert.deepEqual((await f.review({ topic: 'CONFIGURATION' })).notes.map(row => row.target), ['guide.md']);
+  const dated = await f.review({ from: '2026-05-12', to: '2026-05-12' });
+  assert.deepEqual(dated.notes.map(row => row.target), ['work/a.md']);
+  assert.equal(dated.selection.undated, 2);
+  assert.equal(dated.notes[0].updated, '2026-05-12T16:40:00Z');
+  assert.equal((await f.review({ topic: 'no such topic' })).selection.files, 0);
+});
+
+test('paging is bounded and bound to settings, time filters, unselected incoming evidence and choices', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 48; i++) await f.write(`set/n${i}.md`, plain('x'.repeat(490), 'evidence for ' + i));
+  await f.write('reference.md', plain('Guide', '[See](set/n0.md)'));
+  await f.write('logs/year.md', plain('Log', '[See](../set/n1.md)'));
+  const scope = { folder: 'set', dependencies: true, logs: true };
+  const first = await f.review(scope);
+  assert.ok(first.next && first.notes.length);
+  const { snapshot, next: cursor } = first;
+  const openings = [], list = fs.opendir;
+  t.mock.method(fs, 'opendir', async (directory, ...rest) => {
+    if (directory.startsWith(f.notes)) openings.push(directory);
+    return list(directory, ...rest);
+  });
+  await assert.rejects(f.review({ cursor }), stale);
+  await assert.rejects(f.review({ snapshot, decisions: [] }), stale);
+  await assert.rejects(f.review({ ...scope, cursor, logs: false }), stale);
+  assert.deepEqual(openings, [], 'a continuation cannot widen its read scope before refusing it');
+  const received = [];
+  for (let page = first; page; page = page.next ? await f.review({ ...scope, cursor: page.next }) : null) {
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 48 * 1024);
+    assert.equal(page.snapshot, snapshot);
+    assert.deepEqual(page.coverage, first.coverage);
+    received.push(...page.notes.map(note => note.target));
+  }
+  assert.equal(received.length, 48);
+  assert.deepEqual(received, [...new Set(received)].sort());
+  const selection = { ...scope, snapshot, decisions: [choice('set/n0.md')] };
+  const pilot = await f.review(selection);
+  assert.equal(pilot.snapshot, snapshot);
+  assert.notEqual(pilot.next, cursor);
+  await assert.rejects(f.review({ ...selection, cursor }), stale);
+  await assert.rejects(f.review({ ...scope, cursor, topic: 'evidence' }), stale);
+  await assert.rejects(f.review({ ...scope, cursor, logs: false }), stale);
+  await f.write('reference.md', plain('Guide', '[See](set/n1.md)'));
+  await assert.rejects(f.review({ ...scope, cursor }), stale);
+  await assert.rejects(f.review(selection), stale);
+  const second = await f.review(scope);
+  await f.write('logs/year.md', plain('Log', '[See](../set/n0.md)'));
+  await assert.rejects(f.review({ ...scope, cursor: second.next }), stale);
+  const third = await f.review(scope);
+  const { value, hash } = await readSettings(f.store);
+  await updateSettings(f.store, { ...value, projects: [{ ...value.projects[0], saving: 'auto' }] }, { expectedHash: hash });
+  openings.length = 0;
+  await assert.rejects(f.review({ ...scope, cursor: third.next }), stale);
+  await assert.rejects(f.review({ ...scope, snapshot: third.snapshot, decisions: [] }), stale);
+  assert.deepEqual(openings, [], 'a changed setting must be detected before scanning the destination');
+});
+
+test('skipped, unsupported and out-of-scope originals disclose no restricted names or metadata', async t => {
+  const f = await fixture(t);
+  await f.write('private-identifier.md', Buffer.from([0xff]));
+  await f.write('readable.md', plain('Guide', '[See](private-identifier.md)'));
+  await f.write('unknown.md', '<!-- cuefluent\nschema_version: 99\nid: private-marker\n-->\n' + plain('Future'));
+  const result = await f.review();
+  assert.equal(result.coverage.selection.state, 'partial');
+  assert.equal(result.selection.metadata.unsupported, 1);
+  assert.deepEqual(result.skipped, { unreadable: 1 });
+  assert.equal(result.uncheckedDependencies, true);
+  assert.equal(result.relations.logReferences, null);
+  assert.doesNotMatch(JSON.stringify(result), /private-identifier|private-marker/);
+  assert.ok(result.notes.every(note => note.suggestion.action === 'review'));
+  await assert.rejects(f.review({ snapshot: result.snapshot, decisions: [choice('unknown.md')] }), invalid);
+  const limited = await f.review({}, { notes: 1 });
+  assert.equal(limited.coverage.selection.state !== 'complete', true);
+  assert.equal(limited.coverage.selection.total, 3);
+  const scope = { targets: ['readable.md'] }, { snapshot } = await f.review(scope);
+  const trial = await f.review({ ...scope, snapshot, decisions: [choice('readable.md', 'elsewhere.md')] });
+  assert.equal(trial.scenario.projected.files, null);
+  assert.equal(trial.scenario.unknownDestinations, 1);
+  assert.equal(trial.scenario.filesIfUnknownDestinationsAreNew, 1);
+});
+
+test('one file has no implicit sibling scope and the review contract accepts no mutation or non-data fields', async t => {
+  const f = await fixture(t, true);
+  await f.write('only.md', plain('Primary', '[Other](sibling.md)'));
+  await f.write('sibling.md', plain('Private title'));
+  const result = await f.review();
+  assert.equal(result.scope.kind, 'file');
+  assert.equal(result.relations.outgoing.unresolved, 1);
+  assert.doesNotMatch(JSON.stringify(result), /sibling|Private title/);
+  for (const request of [{ logs: true }, { dependencies: true }, { folder: 'docs' }, { topic: '' },
+    { from: '2026-02-30' }, { from: '2026-05-02', to: '2026-04-01' }, { targets: ['logs/year.md'] },
+    { targets: [] }, { targets: ['a.md', 'A.md'] }, { targets: ['.git/a.md'] }, { logs: 'false' },
+    { targets: ['a.md'], folder: 'a' }, { decisions: [], snapshot: 'wrong' }, { save: true }, { cursor: 3 },
+    { snapshot: result.snapshot, decisions: [choice('only.md')] },
+    { snapshot: result.snapshot, decisions: [{ target: 'only.md', action: 'archive' }] }]) {
+    await assert.rejects(f.review(request), invalid);
+  }
+  const trap = () => assert.fail('Accessor executed');
+  await assert.rejects(reviewLibrary(null, { projectId: 'demo', get logs() { trap(); } }), invalid);
+  await assert.rejects(f.review({ targets: Object.defineProperty([], '0', { enumerable: true, get: trap }) }), invalid);
+  await assert.rejects(f.review({ snapshot: result.snapshot, decisions: [{ get target() { trap(); }, action: 'keep' }] }), invalid);
+  await assert.rejects(f.review({ projectId: 'missing' }), { code: 'PROJECT_UNCONFIGURED' });
+});
+
+test('both MCP hosts expose the same read-only review without chat or processing capabilities', async t => {
+  const f = await library(t);
+  const expected = await f.review({ logs: true });
+  for (const client of ['codex', 'claude']) {
+    const tools = createDirectNoteTools({ store: f.store, client, skillVersion });
+    const name = 'cuefluent_review_library', forbidden = () => assert.fail('Unrelated operation');
+    assert.equal(tools.tools.find(tool => tool.name === name).annotations.readOnlyHint, true);
+    const bridge = createControlBridge({ client, directNotes: tools, codexAdapter: { bindCommand: forbidden },
+      executeInvocation: forbidden, readInvocation: forbidden });
+    const protocol = bridge.protocol({ version: skillVersion });
+    await protocol({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {} } });
+    await protocol({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const call = async (id, args) => (await protocol({ jsonrpc: '2.0', id, method: 'tools/call', params: { name,
+      arguments: { projectId: 'demo', ...args } } })).result;
+    const result = await call(2, { logs: true });
+    assert.equal(result.isError, false);
+    assert.deepEqual(result.structuredContent, expected);
+    const refusal = await call(3, { process: true });
+    assert.equal(refusal.isError, true); assert.equal(JSON.parse(refusal.content[0].text).error, 'LIBRARY_REVIEW_ARGUMENT');
+    const absent = createDirectNoteTools({ store: null, client, skillVersion });
+    assert.equal((await absent.call(name, { projectId: 'demo' })).state, 'unconfigured');
+  }
+});
+
+test('exact section matches preserve disagreements and relative evidence, and suggest a single direction only for identical notes', async t => {
+  const f = await fixture(t);
+  const body = plain('Guide');
+  await f.write('a.md', body);
+  await f.write('b.md', body);
+  await f.write('c.md', body.replace('## Evidence', 'Different owner approved on May 9.\n\n## Evidence'));
+  await f.write('one/d.md', plain('Guide', '[Decision](result.md)'));
+  await f.write('two/d.md', plain('Guide', '[Decision](result.md)'));
+  const inventory = await f.review();
+  assert.deepEqual(inventory.notes.map(item => item.suggestion.action), ['review', 'consolidate', 'review', 'review', 'review']);
+  assert.equal(inventory.notes[1].suggestion.destination, 'a.md');
+  const pilot = await f.review({ snapshot: inventory.snapshot, decisions: [choice('a.md')] });
+  assert.equal(pilot.notes[1].suggestion.action, 'review');
+  assert.equal(pilot.notes[2].relations.repeatedSections, 1);
+});
+
+test('a summary cannot be a folder, use a file as its parent or conflict with another summary', async t => {
+  const f = await library(t);
+  await f.write('folder.md/other.md', plain('Inside'));
+  const { snapshot } = await f.review();
+  for (const destination of ['.git/summary.md', 'guide.md/summary.md', 'logs/other.md', 'folder.md', 'WORK/new.md']) {
+    await assert.rejects(f.review({ snapshot, decisions: [choice('work/a.md', destination)] }), invalid);
+  }
+  await assert.rejects(f.review({ snapshot, decisions: [choice('work/a.md'), choice('work/b.md', 'summary.md/nested.md')] }), invalid);
+});
+
+test('a large selected batch counts protected logs once and recalculates distinct destinations and incoming links', async t => {
+  const f = await fixture(t);
+  const names = Array.from({ length: 125 }, (_, i) => `topic-${i}.md`);
+  for (const [index, name] of names.entries()) {
+    const body = index === 0 ? '[See](topic-1.md)' : `Decision number ${index}.`;
+    await f.write(name, plain('Record', body));
+  }
+  await f.write('logs/year.md', plain('History', '[Original](../topic-1.md)'));
+  const { snapshot } = await f.review({ logs: true });
+  const decisions = names.slice(0, 87).map((target, index) => index < 73
+    ? choice(target, `guide-${index % 3}.md`) : { target, action: 'archive-candidate' });
+  const model = () => f.review({ logs: true, snapshot, decisions });
+  const first = await model();
+  assert.ok(first.next);
+  assert.equal(first.scenario.original.files, 126);
+  assert.equal(first.scenario.retained.files, 39);
+  assert.equal(first.scenario.projected.files, 42);
+  assert.equal(first.scenario.proposedSummaryLinks, null);
+  assert.equal(first.relations.internalReferences, 1);
+  assert.equal(first.relations.affectedReferences, 1);
+  decisions[0] = { target: names[0], action: 'keep' };
+  const second = await model();
+  assert.equal(second.scenario.projected.files, 43);
+  assert.equal(second.relations.affectedTargets, 1);
+  assert.equal(second.relations.affectedReferences, 2);
+  for (const item of decisions) if (item.destination === 'guide-2.md') item.destination = names[124];
+  const third = await model();
+  assert.equal(third.scenario.projected.files, 42);
+  assert.equal(third.scenario.newSummaries, 2);
+  assert.equal(third.scenario.existingEdits, 1);
+});

@@ -239,6 +239,30 @@ test('the check command reports a configured project through the real executable
   assert.equal(await fs.readFile(note, 'utf8'), bytes); assert.equal((await fs.stat(note, { bigint: true })).mtimeNs, written.mtimeNs);
 });
 
+test('review-library uses an inert request document and never initializes a store or applies choices', async t => {
+  const f = await fixture(t), config = path.join(f.root, 'setup.json'), request = path.join(f.root, 'selection.json');
+  const run = async args => {
+    await fs.writeFile(request, JSON.stringify({ projectId: 'demo', ...args }));
+    return f.run(['review-library', '--request', request]);
+  };
+  assert.equal(JSON.parse((await run({})).stdout).state, 'unconfigured');
+  await fs.writeFile(config, JSON.stringify({ expectedHash: null, project: { id: 'demo', root: f.cwd,
+    destination: { kind: 'directory', path: f.notes }, activityLog: { enabled: false } } }));
+  const setup = await f.run(['setup', '--config', config]); assert.equal(setup.code, 0, setup.stderr);
+  await fs.mkdir(f.notes, { recursive: true });
+  const note = path.join(f.notes, 'topic.md'), body = '# Topic\n\n## Overview\n\nKeep all evidence.\n';
+  await fs.writeFile(note, body);
+  const initial = await run({}); assert.equal(initial.code, 0, initial.stderr);
+  const { snapshot, notes } = JSON.parse(initial.stdout);
+  assert.deepEqual(notes.map(row => row.target), ['topic.md']);
+  const preview = await run({ snapshot, decisions: [{ target: 'topic.md', action: 'archive-candidate' }] });
+  assert.equal(JSON.parse(preview.stdout).scenario.projected.files, 0);
+  const refused = await run({ apply: true });
+  assert.equal(refused.code, 1); assert.match(refused.stderr, /LIBRARY_REVIEW_ARGUMENT/);
+  assert.deepEqual(await fs.readdir(f.notes), ['topic.md']);
+  assert.equal(await fs.readFile(note, 'utf8'), body);
+});
+
 test('the preview-repair command previews a selection from a request file and changes no note', async t => {
   const f = await fixture(t), configPath = path.join(f.root, 'setup.json'), requestPath = path.join(f.root, 'repair.json');
   await fs.writeFile(configPath, JSON.stringify({ expectedHash: null, project: { id: 'demo', root: f.cwd,
@@ -402,7 +426,7 @@ test('CLI Claude MCP polling is read-only and accepts no caller native identitie
   const responses = server.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(responses.find(item => item.id === 1).result.serverInfo, { name: 'cuefluent-control', version: JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version });
   assert.deepEqual(responses.find(item => item.id === 2).result.tools.map(item => item.name),
-    ['cuefluent_invocation', 'cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes', 'cuefluent_preview_repair', 'cuefluent_repair_notes', 'cuefluent_create_note', 'cuefluent_update_note', 'cuefluent_review_note', 'cuefluent_save_note', 'cuefluent_skip_note', 'cuefluent_setup', 'cuefluent_status']);
+    ['cuefluent_invocation', 'cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes', 'cuefluent_review_library', 'cuefluent_preview_repair', 'cuefluent_repair_notes', 'cuefluent_create_note', 'cuefluent_update_note', 'cuefluent_review_note', 'cuefluent_save_note', 'cuefluent_skip_note', 'cuefluent_setup', 'cuefluent_status']);
   assert.equal(responses.find(item => item.id === 3).result.structuredContent.state, 'expired');
   assert.equal(responses.find(item => item.id === 4).result.isError, true);
   await assert.rejects(fs.access(f.storeRoot), { code: 'ENOENT' });
