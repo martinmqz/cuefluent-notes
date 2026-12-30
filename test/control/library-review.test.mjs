@@ -88,6 +88,70 @@ async function addDestination(f, destination, id = 'second') {
   await updateSettings(f.store, { ...value, projects: [...value.projects, project] }, { expectedHash: hash });
 }
 
+test('a selected archive candidate reports legacy citations separately from proven dependencies', async t => {
+  const f = await fixture(t);
+  const target = 'meetings/design.md';
+  await f.write(target, plain('Design', 'Approved design details.'));
+  // Eight working links and eight working sources coexist with four
+  // obsolete sources, one bare filename and three old root-relative paths.
+  for (let i = 0; i < 8; i++) {
+    const sources = [{ type: 'document', ref: '../meetings/design.md' }];
+    if (i < 4) sources.push({ type: 'document', ref: i === 0 ? 'design.md' : 'meetings/design.md', locator: 'Private locator' });
+    await f.write(`topics/private-${i}.md`, generated(`private-${i}`,
+      plain('Private title', '[Decision](../meetings/design.md#evidence)'), undefined, { sources }));
+  }
+  await f.write('logs/private.md', plain('Private log', '[Old](old/design.md)'));
+
+  const scope = { targets: [target] };
+  const narrow = await f.review(scope);
+  assert.equal(narrow.notes[0].relations.possibleIncoming.occurrences, 0);
+  assert.equal(narrow.relations.possibleIncoming.logs, null);
+  const ordinary = await f.review({ ...scope, dependencies: true });
+  assert.deepEqual(ordinary.relations.possibleIncoming, { occurrences: 4, sources: 4, logs: null, ambiguous: 0 });
+  assert.equal(ordinary.relations.incoming.occurrences, 16);
+  const explicit = await f.review({ targets: [target, 'topics/design.md'], dependencies: true });
+  assert.deepEqual(explicit.skipped, { missing: 1 });
+  assert.deepEqual(explicit.relations.possibleIncoming, ordinary.relations.possibleIncoming);
+  const full = { ...scope, dependencies: true, logs: true };
+  const before = await snapshotTree(f.root);
+  const review = await f.review(full);
+  const model = await f.review({ ...full, snapshot: review.snapshot, decisions: [{ target, action: 'archive-candidate' }] });
+  for (const page of [review, model]) {
+    const [note] = page.notes;
+    assert.deepEqual(note.relations.possibleIncoming, { occurrences: 5, sources: 4, logs: 1, ambiguous: 0 });
+    assert.deepEqual(page.relations.possibleIncoming, note.relations.possibleIncoming);
+    assert.equal(note.relations.incoming.occurrences, 16);
+    assert.equal(note.relations.incoming.sources, 8);
+    assert.equal(note.relations.incoming.unresolved, 0);
+    assert.equal(page.relations.unresolvedReferences, 5);
+    assert.equal(page.relations.logReferences, 0);
+    assert.equal(page.relations.logUnresolved, 1);
+    assert.ok(note.suggestion.reasons.includes('possible-reference'));
+    assert.deepEqual(note.relations.details, []);
+    assert.doesNotMatch(JSON.stringify(page), /private|old\/design|possible-incoming|sourceIndex/i);
+  }
+  assert.equal(model.relations.affectedReferences, 16);
+  assert.deepEqual(await snapshotTree(f.root), before);
+});
+
+test('a filename lead sends a repeated note to review and identifies only selected citing notes', async t => {
+  const f = await fixture(t);
+  await f.write('a.md', plain('Repeated'));
+  await f.write('history/b.md', plain('Repeated'));
+  await f.write('topics/source.md', generated('new', plain('Summary'), undefined, {
+    sources: [{ type: 'document', ref: 'b.md', locator: 'Sensitive locator' }],
+  }));
+  const page = await f.review();
+  const row = page.notes.find(note => note.target === 'history/b.md');
+  assert.equal(row.suggestion.action, 'review');
+  assert.ok(row.suggestion.reasons.includes('possible-reference'));
+  assert.equal(row.relations.incoming.occurrences, 0);
+  assert.equal(row.relations.possibleIncoming.sources, 1);
+  assert.deepEqual(row.relations.details.find(item => item.kind === 'possible-incoming'),
+    { kind: 'possible-incoming', reason: 'basename', target: 'topics/source.md', reference: 'source', sourceIndex: 0 });
+  assert.doesNotMatch(JSON.stringify(page), /Sensitive locator/);
+});
+
 test('archive gaps affect referring notes without changing incoming coverage or unrelated suggestions', async t => {
   const f = await fixture(t);
   await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));

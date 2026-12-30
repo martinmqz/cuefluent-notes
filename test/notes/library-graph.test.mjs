@@ -56,12 +56,68 @@ test('missing anchors, bare hints and duplicate names never establish a dependen
   assert.equal(byName.get('one/same.md').incoming.unresolved, 1);
   assert.equal(byName.get('topics/other.md').incoming.occurrences, 0);
   assert.equal(byName.get('two/same.md').incoming.occurrences, 1);
+  assert.equal(byName.get('topics/other.md').possibleIncoming.occurrences, 0);
+  assert.deepEqual(totals.possibleIncoming, { occurrences: 1, sources: 0, logs: 0, ambiguous: 1 });
+  for (const target of ['one/same.md', 'two/same.md']) {
+    const candidate = byName.get(target);
+    assert.deepEqual(candidate.possibleIncoming, totals.possibleIncoming);
+    assert.deepEqual(candidate.details.filter(item => item.kind === 'possible-incoming'),
+      [{ kind: 'possible-incoming', reason: 'ambiguous', target: 'topics/a.md', reference: 'link', relatedLine: 5 }]);
+  }
   const row = byName.get('topics/a.md');
   assert.equal(row.outgoing.external, 1);
   assert.equal(row.outgoing.ambiguous, 1);
   assert.equal(row.outgoing.hints, 1);
   assert.deepEqual(row.details.filter(item => item.kind === 'unresolved').map(item => [item.reason, item.line]),
     [['hint', 5], ['ambiguous', 5], ['fragment', 5]]);
+});
+
+test('filename comparisons consider only missing in-scope Markdown paths and never widen the selection', () => {
+  const files = [
+    note('current/Café.md', content('First.')),
+    note('other/cafe\u0301.md', content('Second.'), false),
+    note('guide.md', content('[old](missing/CAF%C3%89.md#section)')),
+  ];
+  const { byName, totals } = buildLibraryGraph(files);
+  assert.deepEqual(totals.possibleIncoming, { occurrences: 1, sources: 0, logs: 0, ambiguous: 1 });
+  assert.deepEqual(byName.get('current/Café.md').possibleIncoming, totals.possibleIncoming);
+  assert.equal(byName.get('guide.md').outgoing.ambiguous, 1);
+  assert.doesNotMatch(JSON.stringify([...byName]), /other|missing|CAF%/);
+  files[0].selected = false;
+  const hidden = buildLibraryGraph(files);
+  assert.equal(hidden.totals.possibleIncoming.occurrences, 0);
+  assert.equal(hidden.byName.get('guide.md').outgoing.ambiguous, 1);
+});
+
+test('unsafe paths, protected targets and existing but unverified files never suggest a namesake', () => {
+  const { byName, totals } = buildLibraryGraph([
+    note('guide.md', content([
+      '[invalid](invalid/a.md)', '[unreadable](denied/a.md)', '[log](Logs/a.md)',
+      '[external](https://example.com/a.md)', '[absolute](/a.md)', '[outside](../old/a.md)',
+      '[malformed](%2f/a.md)', '![image](old/a.md)', 'a.md', '[query](old/a.md?foo)',
+    ].join(' '))),
+    note('invalid/a.md', 'No headings.'),
+    { name: 'denied/a.md', selected: false, kind: 'note', status: 'unreadable', analysis: null },
+    note('real/a.md', content('Real.')),
+  ], new Set(), new Map());
+  assert.equal(totals.possibleIncoming.occurrences, 0);
+  assert.equal(byName.get('real/a.md').possibleIncoming.occurrences, 0);
+  assert.equal(byName.get('invalid/a.md').incoming.unresolved, 1);
+  assert.equal(totals.incoming.occurrences, 0);
+});
+
+test('a shared filename keeps exact occurrence totals and a bounded sample for every candidate', () => {
+  const candidates = Array.from({ length: 80 }, (_, i) => note(`set${i}/history.md`, content(`Evidence ${i}.`)));
+  const { byName, totals } = buildLibraryGraph([...candidates, note('guide.md', content('[read](old/history.md) '.repeat(40)))]);
+  assert.deepEqual(totals.possibleIncoming, { occurrences: 40, sources: 0, logs: 0, ambiguous: 40 });
+  assert.equal(totals.unresolvedReferences, 40);
+  for (const { name } of candidates) {
+    const row = byName.get(name);
+    assert.deepEqual(row.possibleIncoming, totals.possibleIncoming);
+    assert.equal(row.details.length + row.omitted, 40);
+    assert.ok(row.details.length <= 12);
+    assert.ok(Buffer.byteLength(JSON.stringify(row.details)) <= 2048);
+  }
 });
 
 test('dependencies count without leaking private paths, hints, inaccessible targets or protected log details', () => {

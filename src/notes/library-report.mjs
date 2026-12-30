@@ -131,13 +131,14 @@ function suggest(file, links, unchecked, destinations) {
   if (links.outgoing.unchecked) reasons.push('unchecked-archive');
   if (links.sharedAttachments) reasons.push('shared-attachment');
   if (links.incoming.occurrences) reasons.push('referenced');
+  if (links.possibleIncoming.occurrences) reasons.push('possible-reference');
   if (unchecked) reasons.push('unchecked-dependencies');
   if (links.repeatedSections) {
     reasons.push('repeated-section');
     const pair = links.details.find(item => item.kind === 'repeated-section' && item.target < name && destinations.has(item.target));
     // Suggest only one direction for an exact repeat. Other content and
     // competing evidence always require a human reading of the originals.
-    if (pair && file.hash && destinations.get(pair.target) === file.hash && !analysis.references.length &&
+    if (pair && !links.possibleIncoming.occurrences && file.hash && destinations.get(pair.target) === file.hash && !analysis.references.length &&
         analysis.sections.length === 1 && !analysis.gaps.length && !links.duplicateIds)
       return { action: 'consolidate', destination: pair.target, reasons };
   }
@@ -189,8 +190,10 @@ export function buildLibraryReport(scan, scope, decisions, single) {
   const destinations = new Map(selected.filter(file => !leaving.has(file.name) && !file.analysis.log &&
     !file.analysis.gaps.length && !graph.byName.get(file.name).duplicateIds).map(file => [file.name, file.hash]));
   if (['out-of-scope', 'unavailable'].includes(coverage.logs.state)) {
-    graph.totals.logReferences = graph.totals.logUnresolved = graph.totals.incoming.logs = null;
-    for (const relations of graph.byName.values()) relations.incoming.logs = null;
+    graph.totals.logReferences = graph.totals.logUnresolved = null;
+    for (const relations of [graph.totals, ...graph.byName.values()]) {
+      relations.incoming.logs = relations.possibleIncoming.logs = null;
+    }
   }
   return { state: 'reviewed', projectId,
     scope: { kind: single ? 'file' : targets ? 'targets' : folder ? 'folder' : 'directory',

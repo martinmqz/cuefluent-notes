@@ -258,12 +258,33 @@ can establish a local link without revealing a private locator. Descriptive
 citations such as `Book: C: A Reference Manual` count as external. The tool
 never opens an attachment, requests a URL or follows a link into a wider scope.
 
+Check each candidate's `relations.possibleIncoming` before moving it. For
+example, a source named `meetings/design.md` in `topics/guide.md` resolves
+to `topics/meetings/design.md`. If that path is missing from the inventory,
+the selected note `meetings/design.md` gets a `possible-reference` warning.
+Read both notes to decide whether the citation needs repair. A matching
+filename alone cannot verify a link or authorize a change.
+
+- `occurrences` counts unresolved relative Markdown links and document
+  sources whose filenames match after Unicode normalization and lowercasing.
+  `sources`, `logs` and `ambiguous` are overlapping subsets. A null `logs`
+  count means log coverage is unavailable or outside scope.
+- If several valid inspected notes share the filename, each selected
+  candidate shows the ambiguous match. The report total counts each
+  reference once. These references stay unresolved and never increase
+  verified incoming or affected reference counts.
+- A `possible-incoming` detail identifies the selected citing note in
+  `target` and gives its `relatedLine` or zero-based `sourceIndex`. Other
+  inspected notes and opted-in logs contribute counts only. To see more
+  context, review the citing notes within the authorized scope.
+
 Exact H2 matches include the heading and authored Markdown, with line endings
 normalized and trailing empty lines ignored. Different owners or dates can
 change the answer. Repeated text, shared IDs, aliases, file size and age alone
 do not establish that one file replaces another. The automatic consolidation
 suggestion is deliberately narrow. It requires identical single-section
-files without references. The assistant can propose additional groups after
+files without references. A possible incoming citation sends the candidate
+to Review. The assistant can propose additional groups after
 reading the originals and comparing their meaning.
 
 ### Archive results
