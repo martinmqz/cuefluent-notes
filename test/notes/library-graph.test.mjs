@@ -201,6 +201,26 @@ test('stable IDs, work IDs, aliases and identical sections are independent of si
   assert.equal(byName.get('d.md').repeatedSections, 0);
 });
 
+test('many possible citations leave the repeated section peer and broken link visible', () => {
+  const repeated = content('Consult [missing](missing.md).');
+  const { byName } = buildLibraryGraph([
+    note('a.md', repeated), note('history/b.md', repeated),
+    ...Array.from({ length: 13 }, (_, i) => note(`guide-${i}.md`, content(`Step ${i} [old](b.md).`))),
+  ]);
+  const row = byName.get('history/b.md');
+  assert.equal(row.repeatedSections, 1);
+  assert.equal(row.outgoing.unresolved, 1);
+  assert.equal(row.possibleIncoming.occurrences, 13);
+  assert.equal(row.details[0].kind, 'repeated-section');
+  assert.equal(row.details[0].target, 'a.md');
+  assert.equal(row.details[1].kind, 'unresolved');
+  assert.equal(row.details[1].line, 5);
+  assert.equal(row.details[2].kind, 'possible-incoming');
+  assert.equal(row.details.length + row.omitted, 15);
+  assert.ok(row.details.length <= 12);
+  assert.ok(Buffer.byteLength(JSON.stringify(row.details)) <= 2048);
+});
+
 test('sample limits preserve exact counts and prioritize evidence over repeated matching links', () => {
   const body = content('[read](b.md) '.repeat(60) + '[bad](missing.md)');
   const { byName, partial } = buildLibraryGraph([note('a.md', body), note('b.md', body)]);
@@ -212,6 +232,17 @@ test('sample limits preserve exact counts and prioritize evidence over repeated 
   assert.ok(Buffer.byteLength(JSON.stringify(row.details)) <= 2048);
   assert.equal(row.details.length + row.omitted, 62);
   assert.deepEqual(row.details.slice(0, 2).map(item => item.kind), ['repeated-section', 'unresolved']);
+});
+
+test('a later graph limit prevents an early missing log path from suggesting a namesake', () => {
+  const guide = note('guide.md', content('[old](logs/history.md)'));
+  const history = note('meetings/history.md', content('Decision.'));
+  const overflow = note('overflow.md', content('Many external links.'));
+  overflow.analysis.references = Array(NOTE_PROFILE.corpusNodes).fill({ kind: 'link', value: 'https://example.com' });
+  const graph = buildLibraryGraph([guide, history, overflow], new Set(), undefined, 'complete');
+  assert.equal(graph.partial, true);
+  assert.equal(graph.totals.possibleIncoming.occurrences, 0);
+  assert.equal(graph.byName.get('guide.md').outgoing.unresolved, 1);
 });
 
 test('an exhausted graph budget is partial even with no individual detail omitted', () => {

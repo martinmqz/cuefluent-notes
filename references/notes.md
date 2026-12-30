@@ -274,9 +274,13 @@ filename alone cannot verify a link or authorize a change.
   reference once. These references stay unresolved and never increase
   verified incoming or affected reference counts.
 - A `possible-incoming` detail identifies the selected citing note in
-  `target` and gives its `relatedLine` or zero-based `sourceIndex`. Other
-  inspected notes and opted-in logs contribute counts only. To see more
-  context, review the citing notes within the authorized scope.
+  `target` and gives its `relatedLine` or zero-based `sourceIndex`. The
+  sample prioritizes repeated sections and broken or unchecked links over
+  filename matches. Check `omitted` for details beyond the sample.
+- Notes outside the selection and inspected logs contribute counts only
+  to possible matches. This includes a note marked `type: log` outside
+  `logs/`. A missing path into `logs/` can suggest a filename match only
+  when `coverage.logs` is complete.
 
 Exact H2 matches include the heading and authored Markdown, with line endings
 normalized and trailing empty lines ignored. Different owners or dates can

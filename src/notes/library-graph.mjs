@@ -15,7 +15,8 @@ const valid = file => readable(file) && ['absent', 'supported'].includes(file.an
   && !file.analysis.gaps.includes('note-invalid');
 const location = reference => reference.sourceIndex !== undefined ? { sourceIndex: reference.sourceIndex }
   : reference.line !== undefined ? { line: reference.line } : {};
-const priorities = new Map([['repeated-section', 0], ['possible-incoming', 0], ['unresolved', 1], ['unchecked', 1], ['incoming', 3], ['outgoing', 3]]);
+const priorities = new Map([['repeated-section', 0], ['unresolved', 1], ['unchecked', 1],
+  ['possible-incoming', 3], ['incoming', 4], ['outgoing', 4]]);
 const priority = item => priorities.get(item.kind) ?? 2;
 
 // Samples locate evidence, never replay a raw reference. Keep the most useful
@@ -80,11 +81,15 @@ function collisions(visible, totals, index, field, kind) {
 /** Cross-note facts for one authorized scan. Inputs outside the selection may
  * establish incoming dependencies, but never contribute paths, lines, titles
  * or text to the returned rows. No resolver opens files or follows a URL. */
-export function buildLibraryGraph(files, leaving = new Set(), archive) {
+export function buildLibraryGraph(files, leaving = new Set(), archive, logCoverage = 'out-of-scope') {
   const byName = new Map(), visible = new Map(), targets = new Map(), basenames = new Map();
   const totals = { ...counts(archive), affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
     logReferences: 0, logUnresolved: 0, unresolvedReferences: 0 };
+  // The report marks every coverage area partial on graph overflow. Size
+  // the bounded passes up front so early links get the same coverage.
+  let graphNodes = 0;
   for (const file of files) {
+    if (readable(file)) graphNodes += file.analysis.references.length;
     if (file.kind === 'note' && file.selected && readable(file)) byName.set(file.name, { ...counts(archive), details: [], omitted: 0 });
     if (file.kind !== 'attachment' && !valid(file)) {
       // Preserve invalid or unreadable paths. An explicitly requested
@@ -94,6 +99,7 @@ export function buildLibraryGraph(files, leaving = new Set(), archive) {
     }
     targets.set(file.name, file);
     if (file.kind === 'note') {
+      graphNodes += file.analysis.sections.length + file.analysis.health.aliases.length + file.analysis.ids.length;
       if (file.selected) visible.set(file.name, byName.get(file.name));
       if (file.analysis.log) continue;
       const key = basename(file.name);
@@ -105,6 +111,7 @@ export function buildLibraryGraph(files, leaving = new Set(), archive) {
   }
 
   const attachments = new Map(), assetIndexes = new Map(), sections = new Map(), aliases = new Map(), identities = new Map(), ids = new Map();
+  const logsComplete = logCoverage === 'complete' && graphNodes <= NOTE_PROFILE.corpusNodes;
   let remaining = NOTE_PROFILE.corpusNodes;
   for (const file of files) {
     if (!readable(file)) continue;
@@ -147,14 +154,14 @@ export function buildLibraryGraph(files, leaving = new Set(), archive) {
       const note = resolved.kind === 'note' && readable(target);
       const section = note && resolved.fragment ? librarySectionForFragment(target.analysis, resolved.fragment) : null;
       if ((!attachment && !note) || (resolved.fragment && !section)) {
-        // Ordinary citations into logs/ may point at uninspected protected
-        // files. An opted-in log can itself contain a stale relative link.
-        const bucket = resolved.kind === 'note' && !targets.has(resolved.target) && (log || !/^logs\//i.test(resolved.target))
+        // Only a complete protected inventory can establish that a path
+        // inside logs/ is missing. The citing file's header cannot do that.
+        const bucket = resolved.kind === 'note' && !targets.has(resolved.target) && (logsComplete || !/^logs\//i.test(resolved.target))
           ? basenames.get(basename(resolved.target)) : null;
         const matches = bucket?.matches ?? 0;
         const reason = reference.kind === 'hint' ? 'hint' : note || attachment ? 'fragment' : matches > 1 ? 'ambiguous' : matches ? 'basename' : 'unverified';
-        if (bucket?.rows.length && (log || !analysis.log))
-          possibleReference(bucket, totals, file, reference, visible.has(name));
+        if (bucket?.rows.length)
+          possibleReference(bucket, totals, file, reference, visible.has(name) && !analysis.log);
         totals.unresolvedReferences++;
         if (log) totals.logUnresolved++;
         if (destination) destination.incoming.unresolved++;

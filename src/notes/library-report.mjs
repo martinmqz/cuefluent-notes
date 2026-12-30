@@ -180,7 +180,7 @@ export function inspectLibraryScenario(scan, scope, decisions, single) {
  * opted-in protected logs. It cannot establish actual desktop membership. */
 export function buildLibraryReport(scan, scope, decisions, single) {
   const { files, coverage, selection, logs, skipped, choices, leaving, forecast } = inspectLibraryScenario(scan, scope, decisions, single);
-  const graph = buildLibraryGraph(files, leaving, scan.archive);
+  const graph = buildLibraryGraph(files, leaving, scan.archive, coverage.logs.state);
   if (graph.partial) for (const part of Object.values(coverage)) gap(part, 'graph-limit');
   // Archive targets supply outgoing evidence only. A gap there belongs to
   // the notes that cite it, regardless of incoming dependency coverage.
