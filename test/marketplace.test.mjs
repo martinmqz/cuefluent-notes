@@ -26,6 +26,7 @@ const published = {
     '0.27.0': 'bb8df1c1c8b82b21d5c4bfa8a122239d2fccc80dc5ced18e6ac9b43bedd7c82b',
     '0.28.0': '3d1c5f9a219076e6d66c6d04c09a983e4a9bfbb6b8bf347505b87e4c5eb86f10',
     '0.29.0': '9396c979d143d697eca4e3f996f89027f29e88cb26ef3589208934ca29dadf36',
+    '0.30.0': '354e23d515d72a10ba017beb263b051b62dd5db0713c0e0e1949b1aa1c082a50',
   },
   historical: { version: '0.15.1', sha256: 'fb68d21426e23546ec272a6969e8084bd21e4189dcfb22dfdb10a85d7bbd13a4' },
 };
