@@ -184,7 +184,7 @@ test('a path correction cannot silently cancel a requested hash removal on the s
   assert.deepEqual(value(result.bytes).sources, [moved, other]);
 });
 
-test('long locators cannot be edited, borrowed, merged or attached to a changed version', () => {
+test('a path correction cannot shorten, borrow, merge or change the version of a long locator', () => {
   const source = { type: 'document', ref: 'old.md', locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1), version: 'v1' };
   const second = { type: 'document', ref: 'short.md', locator: 'Line 3' };
   const old = generated(false, { sources: [source, second] });
@@ -197,8 +197,10 @@ test('long locators cannot be edited, borrowed, merged or attached to a changed 
   for (const indexes of [[1], [0, 1]]) refused('NOTE_SOURCE_LOCATOR', () => replace(next, indexes));
   refused('NOTE_SOURCE_REFERENCE', () => replace({ ...next, ref: '/private/new.md' }));
   refused('NOTE_SOURCE_FIELD', () => replace({ ...next, hash: sha('a') }));
-  const edited = { ...next, locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH - 2) + '📍' };
+  const edited = { ...source, locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH - 2) + '📍' };
+  refused('NOTE_SOURCE_LOCATOR', () => replace({ ...edited, ref: next.ref }));
   assert.deepEqual(value(replace(edited).bytes).sources, [edited, second]);
+  assert.deepEqual(value(replace(second, [0, 1]).bytes).sources, [second]);
   for (const sources of [[{ ...next, locator: 'y' + next.locator.slice(1) }], [{ ...next, ref: 'file:///bad.md' }],
     [{ ...next, version: 'v2' }], [source, next], [{ ...next, extra: 'added' }]]) {
     refused('REPAIR_SCOPE_VIOLATION', () => assertRepairScope(old, generated(false, { sources })));

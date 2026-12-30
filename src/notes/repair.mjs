@@ -96,13 +96,13 @@ function planSources(operations, sources) {
     else if (operation.op === 'replace-sources') {
       const first = Math.min(...operation.sources);
       for (const index of operation.sources) claim(index, index === first ? { with: operation.with } : { remove: true });
-      // A long locator can travel only with its own inspected document.
-      // Preserve every stored field, including those a caller may not supply.
+      // A path change must preserve the inspected long locator even if the
+      // caller omits it. A same-ref edit or an explicit merge can use a short one.
       const original = sources[first], replacement = operation.with;
-      if (replacement.locator?.length > SOURCE_LOCATOR_LENGTH) {
-        if (operation.sources.length !== 1 || original.type !== 'document' ||
-            original.locator !== replacement.locator || original.version !== replacement.version)
-          fail('NOTE_SOURCE_LOCATOR', 'A longer locator can only be kept unchanged when correcting one document reference with the same version.');
+      const longOriginal = operation.sources.length === 1 && original.type === 'document' && original.locator?.length > SOURCE_LOCATOR_LENGTH;
+      if ((longOriginal && original.ref !== replacement.ref) || replacement.locator?.length > SOURCE_LOCATOR_LENGTH) {
+        if (!longOriginal || original.locator !== replacement.locator || original.version !== replacement.version)
+          fail('NOTE_SOURCE_LOCATOR', 'To move a reference with a long locator, select one document and repeat its exact locator and version.');
         actions.set(first, { refOnly: true, with: { ...original, ref: replacement.ref } });
       }
     }

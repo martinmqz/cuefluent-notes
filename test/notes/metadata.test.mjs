@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { Document, parseDocument } from 'yaml';
 import { NOTE_PROFILE } from '../../src/notes/profile.mjs';
 import { validateNote } from '../../src/notes/validate.mjs';
-import { SOURCE_LOCATOR_LENGTH, createGeneratedNote, inspectMetadata, preserveMetadata, validateMetadata, validateDocumentSources, serializeSources } from '../../src/notes/metadata.mjs';
+import { SOURCE_LOCATOR_LENGTH, createGeneratedNote, inspectMetadata, preserveMetadata, validateMetadata, validateDocumentSources, validateReplacementSource, serializeSources } from '../../src/notes/metadata.mjs';
 
 const body = '# Synthetic topic\n\n## Decision\n\nUse the checked result.\n';
 const options = { id: 'synthetic-note', now: '2026-10-22T01:00:00Z', skillVersion: '0.16.0-dev.0' };
@@ -94,6 +94,14 @@ test('a submitted locator is limited in UTF-16 code units and is refused whole a
   const appended = inspectMetadata(preserveMetadata(stored, body, { sources: [{ ...source, locator: '00:48' }] }).bytes);
   assert.equal(appended.status, 'supported');
   assert.deepEqual(appended.value.sources.map(item => item.locator.length), [900, 5]);
+});
+
+test('oversized locators report the effective limit for submissions and repair intake', () => {
+  const source = { type: 'document', ref: 'design.md', locator: 'x'.repeat(NOTE_PROFILE.metadataString + 1) };
+  for (const [validate, limit] of [[() => validateDocumentSources([source]), SOURCE_LOCATOR_LENGTH],
+    [() => validateReplacementSource(source), NOTE_PROFILE.metadataString]]) {
+    assert.throws(validate, { code: 'NOTE_SOURCE_LOCATOR', message: new RegExp(`${limit} UTF-16`) });
+  }
 });
 
 test('a submitted ref is never a local path or file URL, whatever the host platform', () => {

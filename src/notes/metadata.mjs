@@ -190,7 +190,11 @@ function documentSources(input, locatorLimit) {
   if (Array.isArray(input)) for (let index = 0; index < input.length; index++) {
     const source = Object.getOwnPropertyDescriptor(input, index)?.value;
     const locator = plain(source) ? Object.getOwnPropertyDescriptor(source, 'locator')?.value : undefined;
-    if (typeof locator === 'string' && locator.length > locatorLimit) fail('NOTE_SOURCE_LOCATOR', `A new or edited source locator is limited to ${SOURCE_LOCATOR_LENGTH} UTF-16 code units. Give a concise position within the source.`);
+    if (typeof locator === 'string' && locator.length > locatorLimit) {
+      fail('NOTE_SOURCE_LOCATOR', locatorLimit === SOURCE_LOCATOR_LENGTH
+        ? `A new or edited source locator is limited to ${locatorLimit} UTF-16 code units. Give a concise position within the source.`
+        : `A path correction can preserve an existing locator of up to ${locatorLimit} UTF-16 code units. Repeat the selected document's exact locator and version.`);
+    }
   }
   try {
     const sources = dataValue({ sources: input }, true).sources;

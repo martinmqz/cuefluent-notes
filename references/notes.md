@@ -505,14 +505,15 @@ a free-form header change.
 | `replace-alias` with `line`, `alias` and `with` | choice | Replaces one alias of the section whose H2 heading is on that line. |
 | `remove-alias` with `line` and `alias` | choice | Removes one alias from that section. A section left without aliases loses its alias comment. |
 
-For a path correction, an existing locator longer than 512 UTF-16 code
-units can stay intact. Select one document index and supply its exact
-locator and version in `with`. Omit the version if the original has none.
-Only `ref` changes. The writer preserves the other stored fields, including
+When changing the `ref` of one document with a locator longer than 512 UTF-16
+code units, supply its exact locator and version in `with`. Cuefluent refuses
+the path correction if you omit or shorten the locator. Omit the version if
+the original has none. The writer preserves the other stored fields, including
 ones you cannot submit. The usual character rules still apply to the values
 you supply. Use separate operations for separate documents. If you also
 need to remove a hash from that source, do so in a separate repair.
-An edited locator or a replacement for multiple sources must fit 512 units.
+To edit a long locator itself, keep the same `ref`. An edited locator or a
+replacement for multiple sources must fit 512 units.
 
 Indexes and heading lines are those the check reported, and every operation of a
 request refers to the note as it was inspected. Use the exact path spelling

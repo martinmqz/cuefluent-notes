@@ -245,6 +245,23 @@ test('a reviewed path-only repair preserves a maximum-length stored locator and 
   assert.deepEqual(await fs.readdir(f.notes), ['summary.md']);
 });
 
+test('a path correction cannot omit or shorten the stored locator even in automatic saving mode', async t => {
+  const f = await fixture(t, { saving: 'auto', notes: [] });
+  const source = { type: 'document', ref: 'design.md', locator: 'L'.repeat(NOTE_PROFILE.metadataString), description: 'Keep this field' };
+  const moved = { type: 'document', ref: '../archive/design.md' };
+  await fs.writeFile(f.file('summary'), note('summary', { sources: [source] }));
+  const before = await tree(f.notes);
+  for (const replacement of [moved, { ...moved, locator: source.locator.slice(0, SOURCE_LOCATOR_LENGTH) }]) {
+    const repairs = [{ target: 'summary.md', operations: [{ op: 'replace-sources', sources: [0], with: replacement }] }];
+    const preview = await f.preview(repairs);
+    assert.equal(preview.targets[0].state, 'refused');
+    assert.equal(preview.targets[0].code, 'NOTE_SOURCE_LOCATOR');
+    await code('REPAIR_TARGET_REFUSED', () => f.repair(repairs, preview.proposal));
+  }
+  assert.deepEqual(await tree(f.notes), before);
+  await untouched(f);
+});
+
 test('a mixed repair previews the matching path correction and refuses a changed long locator without saving either', async t => {
   const f = await fixture(t, { notes: [] });
   const prefix = 'L'.repeat(SOURCE_LOCATOR_LENGTH);
@@ -447,7 +464,13 @@ test('both MCP hosts serve preview and repair through the response contract, and
     assert.equal(refused.isError, true); assert.equal(JSON.parse(refused.content[0].text).error, 'REPAIR_PROPOSAL_CHANGED');
     const malformed = await call(4, 'cuefluent_preview_repair', { repairs: [{ target: 'a.md', operations: [{ op: 'rewrite' }] }] });
     assert.equal(malformed.isError, true); assert.equal(JSON.parse(malformed.content[0].text).error, 'REPAIR_ARGUMENT');
-    const applied = await call(5, 'cuefluent_repair_notes', { requestId: randomUUID(), proposal: preview.structuredContent.proposal, repairs });
+    const oversized = { type: 'document', ref: 'design.md', locator: 'x'.repeat(NOTE_PROFILE.metadataString + 1) };
+    const invalid = await call(5, 'cuefluent_preview_repair', { repairs: [{ target: 'a.md', operations: [{ op: 'replace-sources', sources: [0], with: oversized }] }] });
+    assert.equal(invalid.isError, true);
+    const failure = JSON.parse(invalid.content[0].text);
+    assert.equal(failure.error, 'NOTE_SOURCE_LOCATOR');
+    for (const limit of [SOURCE_LOCATOR_LENGTH, NOTE_PROFILE.metadataString]) assert.match(failure.recovery, new RegExp(`\\b${limit}\\b`));
+    const applied = await call(6, 'cuefluent_repair_notes', { requestId: randomUUID(), proposal: preview.structuredContent.proposal, repairs });
     assert.equal(applied.isError, false); assert.equal(applied.structuredContent.state, 'saved');
     const absent = createDirectNoteTools({ store: null, client, skillVersion });
     for (const [name, args] of [['cuefluent_preview_repair', { repairs }], ['cuefluent_repair_notes', { requestId: randomUUID(), proposal: 'f'.repeat(64), repairs }]]) {
