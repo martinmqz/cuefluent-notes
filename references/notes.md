@@ -126,7 +126,7 @@ Each supplied source has exactly these fields:
 | --- | --- |
 | `type` | Required: `document`. |
 | `ref` | Required: a known portable reference or a truthful descriptive label, at most 2,048 characters. |
-| `locator` | Optional: a concise position within the source, at most 120 UTF-16 code units. Never a summary or a capture detail. |
+| `locator` | Optional position within the source. Aim for 120 UTF-16 code units. Use up to 512 when needed for precision. Keep summaries and capture details out. |
 | `version` | Optional: a known version such as a commit, at most 256 characters, only when the claim depends on that snapshot. |
 
 For example, a supplied transcript may be described as:
@@ -501,9 +501,21 @@ a free-form header change.
 | `remove-session-sources` | mechanical | Removes capture-session sources that carry no reference text. |
 | `remove-fields` with `fields` | choice | Removes the named header fields among `type`, `context`, `series`, `sprint` and `period`. |
 | `remove-sources` with `sources` | choice | Removes the sources at those indexes. |
-| `replace-sources` with `sources` and `with` | choice | Puts one document source in place of the indexed ones, at the first of them. `with` is held to the [supplied-source contract](#source-metadata). |
+| `replace-sources` with `sources` and `with` | choice | Puts one document source in place of the indexed ones, at the first of them. Use the [supplied-source contract](#source-metadata) with the path correction exception below. |
 | `replace-alias` with `line`, `alias` and `with` | choice | Replaces one alias of the section whose H2 heading is on that line. |
 | `remove-alias` with `line` and `alias` | choice | Removes one alias from that section. A section left without aliases loses its alias comment. |
+
+When changing the `ref` of one document with a locator longer than 512 UTF-16
+code units, supply its exact locator and version in `with`. Cuefluent refuses
+the path correction if you omit or shorten the locator. Omit the version if
+the original has none. The writer preserves the other stored fields, including
+ones you cannot submit. The usual character rules still apply to the values
+you supply. Use separate operations for separate documents. If the corrected
+source would duplicate another citation, the preview refuses the correction.
+Review both citations before deciding which to keep. If you also need to
+remove a hash from that source, do so in a separate repair.
+To edit a long locator itself, keep the same `ref`. An edited locator or a
+replacement for multiple sources must fit 512 units.
 
 Indexes and heading lines are those the check reported, and every operation of a
 request refers to the note as it was inspected. Use the exact path spelling
@@ -550,8 +562,9 @@ A preview lists each selected note as one of:
 | --- | --- |
 | `REPAIR_NOTE_BLOCKED` | The note does not satisfy the note profile, its metadata is malformed or of another schema version, or it is an activity log. |
 | `REPAIR_NOTE_MISSING` | There is no note at that target. |
-| `REPAIR_OPERATION_INVALID` | An operation names a source or an alias the note does not have, two operations name one source or one alias, or a replacement alias would repeat one its section keeps. |
-| `REPAIR_SOURCE_CONFLICT` | Two remaining sources would share one reference with different details. Select which to keep, replace or remove. |
+| `REPAIR_OPERATION_INVALID` | Check the selected sources and aliases for missing entries, overlapping operations or duplicate aliases. Separate a path correction that keeps a longer locator from hash removal on that same source. |
+| `NOTE_SOURCE_LOCATOR` | A longer locator can stay only on a single document with the same locator and version. Check the original before changing its reference. |
+| `REPAIR_SOURCE_CONFLICT` | Two remaining sources would share one identity with different details, or a path correction that preserves a long locator would merge two citations. Select which to keep, replace or remove. |
 | `NOTE_REPAIR_LAYOUT` | The header cannot hold the repair in its existing layout. |
 | `WORKSPACE_TARGET_ALIAS` | The target spelling differs from the existing note; use its exact listed spelling. |
 | `WORKSPACE_LIST_LIMIT` | The target spelling could not be checked within the directory-entry bound. |

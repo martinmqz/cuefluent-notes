@@ -20,7 +20,7 @@ const continuation = (bytes, at) => at < bytes.length && (bytes[at] & 0xc0) === 
 const FULL = new Set(['WORKSPACE_DRAFT_LIMIT', 'WORKSPACE_PRIVATE_LIMIT']);
 // A note that cannot take its repair as it is now. The reason is that note's
 // alone; the others are still previewed.
-const REFUSED = new Set(['REPAIR_NOTE_MISSING', 'REPAIR_NOTE_BLOCKED', 'REPAIR_OPERATION_INVALID', 'REPAIR_SOURCE_CONFLICT', 'NOTE_REPAIR_LAYOUT',
+const REFUSED = new Set(['REPAIR_NOTE_MISSING', 'REPAIR_NOTE_BLOCKED', 'REPAIR_OPERATION_INVALID', 'REPAIR_SOURCE_CONFLICT', 'NOTE_REPAIR_LAYOUT', 'NOTE_SOURCE_LOCATOR',
   'WORKSPACE_LIST_LIMIT', 'REPAIR_SCOPE_VIOLATION', 'REPAIR_CHANGES_LIMIT', 'NOTE_FILE_LIMIT', 'WORKSPACE_TARGET_ALIAS', 'NOTE_UTF8_INVALID', 'READ_LIMIT_EXCEEDED', 'PATH_UNSAFE', 'FILE_CHANGED', 'EACCES', 'EPERM', 'EBUSY']);
 
 /** The selected notes with their operations, closed and in the caller's order. */

@@ -76,7 +76,7 @@ function sourceIdentity(source) {
     if (Object.hasOwn(source, 'raw_ref')) requireValue(text(source.raw_ref, 2048));
   } else {
     requireValue(source.type === 'document' && text(source.ref, 2048));
-    if (Object.hasOwn(source, 'locator')) requireValue(text(source.locator, 2048));
+    if (Object.hasOwn(source, 'locator')) requireValue(text(source.locator, P.metadataString));
     if (Object.hasOwn(source, 'version')) requireValue(text(source.version));
     identity = ['document', source.ref, source.locator ?? null, source.version ?? null, source.source_hash ?? null];
   }
@@ -87,7 +87,8 @@ function sourceIdentity(source) {
 /** A submitted source has only these fields. Each is part of the document
  * identity, so two submissions with one identity are the same descriptor. */
 export const SUBMITTED_SOURCE_FIELDS = Object.freeze(['type', 'ref', 'locator', 'version']);
-export const SOURCE_LOCATOR_LENGTH = 120;
+export const SOURCE_LOCATOR_TARGET = 120;
+export const SOURCE_LOCATOR_LENGTH = 512;
 // Rooted, home, drive, UNC and file: forms name a place on one machine. The
 // forms are checked on every platform: notes travel between them.
 const localReference = /^(?:[\\/~]|[A-Za-z]:|file:)/i;
@@ -170,13 +171,30 @@ const checkedSources = new WeakSet();
  * metadata keeps the wider schema-1 source shape; only submissions are closed. */
 export function validateDocumentSources(input) {
   if (checkedSources.has(input)) return input;
+  const result = documentSources(input, SOURCE_LOCATOR_LENGTH);
+  checkedSources.add(result);
+  return result;
+}
+
+/** Repair intake can check the descriptor shape before it reads the note.
+ * Only planSources can decide whether a longer locator is already there.
+ * Never cache these descriptors as validated additions. */
+export function validateReplacementSource(input) {
+  return documentSources([input], P.metadataString)[0];
+}
+
+function documentSources(input, locatorLimit) {
   if (Array.isArray(input) && input.length > P.metadataItems) fail('NOTE_SOURCE_LIMIT', 'Too many supplied sources. Preserve the input and use the supported source bound.');
   // A locator over its limit is that refusal at any length, so it is read here,
   // as plain data, before the structural bound on every metadata string applies.
   if (Array.isArray(input)) for (let index = 0; index < input.length; index++) {
     const source = Object.getOwnPropertyDescriptor(input, index)?.value;
     const locator = plain(source) ? Object.getOwnPropertyDescriptor(source, 'locator')?.value : undefined;
-    if (typeof locator === 'string' && locator.length > SOURCE_LOCATOR_LENGTH) fail('NOTE_SOURCE_LOCATOR', `A source locator is limited to ${SOURCE_LOCATOR_LENGTH} UTF-16 code units. Give a concise position, not a summary.`);
+    if (typeof locator === 'string' && locator.length > locatorLimit) {
+      fail('NOTE_SOURCE_LOCATOR', locatorLimit === SOURCE_LOCATOR_LENGTH
+        ? `A new or edited source locator is limited to ${locatorLimit} UTF-16 code units. Give a concise position within the source.`
+        : `A path correction can preserve an existing locator of up to ${locatorLimit} UTF-16 code units. Repeat the selected document's exact locator and version.`);
+    }
   }
   try {
     const sources = dataValue({ sources: input }, true).sources;
@@ -187,8 +205,7 @@ export function validateDocumentSources(input) {
       requireValue(text(source.ref, 2048));
       if (localReference.test(source.ref)) fail('NOTE_SOURCE_REFERENCE', 'A source ref must be a portable reference or a truthful descriptive label, not a local path or file URL.');
     }
-    const result = Object.freeze(sourceAdditions([], sources));
-    checkedSources.add(result); return result;
+    return Object.freeze(sourceAdditions([], sources));
   } catch (error) {
     if (error.code === 'NOTE_METADATA_INVALID') fail('NOTE_SOURCE_ARGUMENT', 'Invalid supplied source descriptor. Use bounded document fields without control characters, surrounding whitespace or comment delimiters.');
     throw error;

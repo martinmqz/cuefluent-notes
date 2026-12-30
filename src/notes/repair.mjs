@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isMap } from 'yaml';
+import { isMap, Scalar } from 'yaml';
 import { fail } from '../core/errors.mjs';
 import { decodeNote, NOTE_PROFILE as P } from './profile.mjs';
-import { SOURCE_SLOTS, editMetadata, editSourceNodes, inspectMetadata, lineStarts, packSources, serializeSources, validateDocumentSources, validateMetadata } from './metadata.mjs';
+import { SOURCE_LOCATOR_LENGTH, SOURCE_SLOTS, editMetadata, editSourceNodes, inspectMetadata, lineStarts, packSources, serializeSources, validateDocumentSources, validateMetadata, validateReplacementSource } from './metadata.mjs';
 import { inlineText, matchAliasComment, normalizedText, parseAliasValues, parseMarkdown } from './markdown.mjs';
 import { validateNote } from './validate.mjs';
 
@@ -56,12 +56,7 @@ export function validateRepairOperations(input) {
       operation.sources = [...list(item.sources, REPAIR_LIMITS.sources)];
       if (operation.sources.some(index => !Number.isSafeInteger(index) || index < 0 || index >= REPAIR_LIMITS.sources) || new Set(operation.sources).size !== operation.sources.length) argument();
     }
-    if (item.op === 'replace-sources') {
-      // The replacement is held to what a newly supplied source may be.
-      const descriptors = validateDocumentSources([item.with]);
-      if (descriptors.length !== 1) argument();
-      operation.with = descriptors[0];
-    }
+    if (item.op === 'replace-sources') operation.with = validateReplacementSource(item.with);
     if (keys.includes('line')) {
       if (!Number.isSafeInteger(item.line) || item.line < 1) argument();
       operation.line = item.line; operation.alias = aliasText(item.alias);
@@ -101,26 +96,40 @@ function planSources(operations, sources) {
     else if (operation.op === 'replace-sources') {
       const first = Math.min(...operation.sources);
       for (const index of operation.sources) claim(index, index === first ? { with: operation.with } : { remove: true });
+      // A path change must preserve the inspected long locator even if the
+      // caller omits it. A same-ref edit or an explicit merge can use a short one.
+      const original = sources[first], replacement = operation.with;
+      const longOriginal = operation.sources.length === 1 && original.type === 'document' && original.locator?.length > SOURCE_LOCATOR_LENGTH;
+      if ((longOriginal && original.ref !== replacement.ref) || replacement.locator?.length > SOURCE_LOCATOR_LENGTH) {
+        if (!longOriginal || original.locator !== replacement.locator || original.version !== replacement.version)
+          fail('NOTE_SOURCE_LOCATOR', 'To move a reference with a long locator, select one document and repeat its exact locator and version.');
+        actions.set(first, { refOnly: true, with: { ...original, ref: replacement.ref } });
+      }
     }
   }
   // Each slot is a kept source, with the hash keys to drop from it, or a replacement.
-  const slots = [], seen = new Set();
+  const slots = new Map();
+  const moved = slot => slot.refOnly && slot.value.ref !== sources[slot.index].ref;
   sources.forEach((source, index) => {
     const action = actions.get(index);
     if (action?.remove) return;
+    if (action?.refOnly && hashes && REPAIR_HASH_FIELDS.some(key => Object.hasOwn(source, key)))
+      inapplicable('Remove the source hashes and correct this long-locator reference in separate repairs.');
     let slot;
-    if (action) slot = { index, value: action.with, replacement: true };
+    if (action) slot = { index, value: action.with, replacement: true, refOnly: action.refOnly };
     else if (sessions && source.type === 'session' && !Object.hasOwn(source, 'raw_ref')) return;
     else {
       const drop = hashes && source.type === 'document' ? REPAIR_HASH_FIELDS.filter(key => Object.hasOwn(source, key)) : [];
       slot = { index, drop, value: drop.length ? Object.fromEntries(Object.entries(source).filter(([key]) => !drop.includes(key))) : source };
     }
-    // Exact duplicates collapse onto the first; the same reference with other
-    // details is two claims, which only a selected operation can settle.
-    const key = serializeSources(slot.value);
-    if (!seen.has(key)) { seen.add(key); slots.push(slot); }
+    // Compare the final descriptors in either order. Ordinary duplicates keep
+    // the first slot, but a path correction may never merge two citations.
+    const key = serializeSources(slot.value), previous = slots.get(key);
+    if (!previous) slots.set(key, slot);
+    else if (moved(previous) || moved(slot))
+      fail('REPAIR_SOURCE_CONFLICT', 'The corrected path would merge two citations. Select which source to keep, replace or remove.');
   });
-  return slots;
+  return [...slots.values()];
 }
 
 function repairHeader(metadata, operations) {
@@ -149,6 +158,11 @@ function repairHeader(metadata, operations) {
     if (resourced) editSourceNodes(document, items => slots.map(slot => {
       const item = items[slot.index];
       if (!slot.replacement) { for (const key of slot.drop) if (isMap(item)) item.delete(key); return item; }
+      if (slot.refOnly) {
+        const ref = item.get('ref', true);
+        if (ref.value !== slot.value.ref) { ref.value = slot.value.ref; ref.type = Scalar.QUOTE_DOUBLE; }
+        return item;
+      }
       // A replacement takes the layout of the earliest entry it replaces.
       return sourceNode(slot.value, item);
     }));
@@ -223,8 +237,8 @@ function parts(source, syntax = parseMarkdown(source), metadata = inspectMetadat
 /** The contract of a repair, checked on the two versions alone: every byte
  * outside the header and the alias comments is identical, an alias comment
  * stays at its section, identity and timestamps stay, no field is added, and a
- * source is one the note had, that source without its hashes, or a descriptor
- * a new note could be given. */
+ * source is one the note had, that source without its hashes, a long locator
+ * with only its reference corrected, or a descriptor a new note could use. */
 export function assertRepairScope(originalInput, candidateInput) { checkRepairScope(originalInput, candidateInput); }
 function checkRepairScope(originalInput, candidateInput, inspectedBefore) {
   const violation = () => fail('REPAIR_SCOPE_VIOLATION', 'The candidate changes more than a metadata repair may change.');
@@ -249,9 +263,15 @@ function checkRepairScope(originalInput, candidateInput, inspectedBefore) {
   for (const source of next.sources ?? []) {
     // Newly supplied descriptors may replace any selected slot. Historical-only
     // descriptors must still exist, in their original relative order: each takes
-    // the earliest original after the one before it, exact or without hashes.
+    // the earliest original after the one before it.
     try { validateDocumentSources([source]); continue; } catch { /* retained data */ }
-    const at = sources.findIndex((item, index) => index > cursor && (same(item, source) || withoutHashes(item, source)));
+    let refOnly = false;
+    if (source.type === 'document' && source.locator?.length > SOURCE_LOCATOR_LENGTH) {
+      try { validateDocumentSources([{ type: 'document', ref: source.ref }]); refOnly = true; }
+      catch { /* an existing local ref may stay unchanged */ }
+    }
+    const at = sources.findIndex((item, index) => index > cursor && (same(item, source) || withoutHashes(item, source) ||
+      (refOnly && same({ ...item, ref: source.ref }, source))));
     if (at < 0) violation();
     cursor = at;
   }

@@ -39,8 +39,10 @@ Example: "Use Cuefluent to save the meeting details above as a note."
    `requestId`, `target`, `content` and `summary`. Supply known document references
    separately as optional `sources`, one per meaningful evidence unit, each with
    only `type`, `ref`, an optional concise `locator` and an optional `version`
-   ([source metadata](references/notes.md#source-metadata)); the writer adds them
-   to hidden metadata. Do not invent session provenance, versions or URLs, or copy
+   ([source metadata](references/notes.md#source-metadata)). Aim for 120 UTF-16
+   code units per locator. Use up to 512 when needed to locate the evidence.
+   The writer adds sources to hidden metadata.
+   Do not invent session provenance, versions or URLs, or copy
    private machine paths into the note. Supply up to 128 sources per call.
    On updates, supply only the additions. The writer keeps existing sources
    and automatically continues a full list in the same header.
@@ -164,6 +166,11 @@ as change, unchanged, refused or deferred, with the values before and after each
 change. A summary does not replace it. Mechanical removals may be grouped;
 removing a descriptive field, a source or an alias is a choice, so select only what
 the user decided.
+
+When correcting a document path with an existing locator over 512 UTF-16
+code units, select one source per `replace-sources` operation. Repeat its
+exact locator and version, if present, and change only `ref`. Never shorten
+an existing locator just to move a reference.
 
 Apply a batch only when the user asks for exactly those repairs: call
 `cuefluent_repair_notes` with the preview's `proposal`, the same `repairs` and a
