@@ -260,7 +260,10 @@ cannot use this option. Symbolic links and multiply linked files are
 ineligible. The plugin never enumerates the archive.
 
 Approved files share the remaining note and byte budget after the main
-scan. Missing files, access failures, unsafe paths, unsupported or invalid
+scan. At the note limit the plugin still checks the approved paths for
+changes without opening file contents. A replacement, creation or deletion
+invalidates the review even when coverage reports `note-limit`.
+Missing files, access failures, unsafe paths, unsupported or invalid
 notes, archived logs and limits reduce archive coverage. For a link to
 match, climb directly to the parent of the notes folder, then descend
 to the exact approved file. Encoded traversal, queries, images and prose

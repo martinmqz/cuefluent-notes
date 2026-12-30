@@ -88,9 +88,11 @@ export async function inspectArchive(project, scope, store, settings, budget) {
   let bytes = budget.bytes;
   async function inspect(name, index) {
     if (blocked) return { reason: blocked };
-    if (index >= budget.notes) return { reason: 'note-limit' };
+    // Even when no content reads remain, bind the approved path's identity
+    // or absence to this page and its continuations.
     const { stat, version, reason } = await observe(pin, name);
-    if (version) versions.set(name, version);
+    versions.set(name, version);
+    if (index >= budget.notes) return { reason: 'note-limit' };
     if (reason) return { reason };
     if (stat.size > NOTE_PROFILE.fileBytes) return { reason: 'oversize' };
     if (stat.size > bytes) return { reason: 'byte-limit' };

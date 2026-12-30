@@ -356,6 +356,47 @@ test('archive snapshot and cursor detect same-byte replacements, missing targets
   await assert.rejects(f.review({ archive, snapshot: missing.snapshot }), stale);
 });
 
+test('note-limited archive targets bind review pages without opening their contents', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 44; i++) await f.write(i + '.md', plain('g'.repeat(490)));
+  const file = await f.write('../archive/team/history/Trial #1.md', plain('First'));
+  const replacement = await f.write('../replacement.md', plain('First'));
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (name, ...args) => {
+    assert.notEqual(name, file, 'the shared read budget is exhausted');
+    return open(name, ...args);
+  });
+  const review = args => f.review({ archive, ...args }, { notes: 44 });
+  const first = await review();
+  assert.ok(first.next);
+  assert.deepEqual(first.coverage.archive, { state: 'unavailable', reasons: ['note-limit'],
+    inspected: 0, total: 1, unavailable: [0] });
+  assert.equal((await review({ cursor: first.next })).snapshot, first.snapshot);
+  await fs.rename(replacement, file);
+  await assert.rejects(review({ cursor: first.next }), stale);
+  const replaced = await review();
+  await fs.rename(file, replacement);
+  await assert.rejects(review({ snapshot: replaced.snapshot }), stale);
+  const absent = await review();
+  assert.deepEqual(absent.coverage.archive, first.coverage.archive);
+  await fs.rename(replacement, file);
+  await assert.rejects(review({ snapshot: absent.snapshot }), stale);
+});
+
+test('note-limited archive targets are rechecked before returning the first page', async t => {
+  const f = await fixture(t);
+  await f.write('guide.md', plain('Guide'));
+  const first = await f.write('../archive/first.md', plain('First'));
+  const last = await f.write('../archive/last.md', plain('Last'));
+  const lstat = fs.lstat;
+  t.mock.method(fs, 'lstat', async (file, ...args) => {
+    if (file === last) await fs.rename(first, path.join(f.root, 'moved.md'));
+    return lstat(file, ...args);
+  });
+  const scope = { archive: { folder: 'archive', targets: ['first.md', 'last.md'] } };
+  await assert.rejects(f.review(scope, { notes: 1 }), stale);
+});
+
 test('review withholds a missing result if the archive target appears during the same scan', async t => {
   const f = await fixture(t);
   await f.write('guide.md', plain('Guide', '[See](../archive/first.md)'));
