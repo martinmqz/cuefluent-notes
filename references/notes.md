@@ -285,8 +285,15 @@ source index to locate the citation. Review details are sampled.
   a fragment addresses the first section. A source without a fragment
   covers the whole note. Check free-form locators manually.
 - An `unchecked` archive result means the file could not be safely
-  verified. Keep the uncertainty visible. A file outside the approved
-  list stays unverified even when it has the same basename.
+  verified. A file outside the approved list stays unverified even when
+  it has the same basename. Archive gaps affect the notes that cite the
+  evidence. They leave `uncheckedDependencies` and the suggestions for
+  unrelated notes unchanged.
+- If `coverage.archive.reasons` includes `other-destination-unverified`,
+  the plugin could not verify that another project's destination is
+  separate from the archive. It skips archive reads and returns the
+  ordinary review. Check the configured destinations for inaccessible
+  folders or symbolic links. Restart the review after restoring access.
 - Archive checks run on the selected notes and proposed summary only.
   They never follow references inside archived files. A verified link
   establishes a destination. Read the passage separately with permission

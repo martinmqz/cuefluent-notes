@@ -15,14 +15,17 @@ const drift = new Set(['ENOENT', 'PATH_MISSING', 'PATH_CHANGED', 'FILE_MISSING',
 // A configured root can itself be an alternate spelling (for example,
 // a Windows short name). Canonicalize existing directory prefixes only.
 // Never list another destination or open a configured file to check this.
-async function overlaps(folder, { kind, path: reserved }) {
+async function overlaps(folders, { kind, path: reserved }) {
   function intersects(other) {
     const key = targetKey(other);
-    return isWithin(folder, key) || isWithin(key, folder);
+    return folders.some(folder => isWithin(folder, key) || isWithin(key, folder));
   }
   if (intersects(reserved)) return true;
   const directory = kind === 'file' ? path.dirname(reserved) : reserved;
   const chain = await inspectAncestors(directory, { allowMissing: true });
+  // An absent drive has no existing prefix to canonicalize. Both spellings
+  // of the archive have already passed the lexical comparison above.
+  if (!chain.length) return false;
   const prefix = chain.at(-1).path;
   const canonical = await fs.realpath(prefix);
   await assertChain(chain);
@@ -35,12 +38,14 @@ async function observe(pin, name) {
   const location = relativePath(pin, name), parent = path.dirname(location);
   try {
     const chain = await inspectAncestors(parent, { allowMissing: true });
+    if (chain.length < pin.chain.length) changed();
     const stat = chain.at(-1).path === parent ? await lstatOrNull(location) : null;
     if (stat) assertRegularFile(location, stat);
-    // Refuse alternate spellings on case-insensitive filesystems, including
-    // Windows short names. Check links first, even for an absent leaf.
+    // The configured parent can have a different on-disk spelling. Require
+    // the exact requested spelling below it, even for an absent leaf.
     const existing = stat ? location : chain.at(-1).path;
-    if (await fs.realpath(existing) !== existing) return { reason: 'unavailable' };
+    const expected = path.join(pin.canonicalRoot, path.relative(pin.root, existing));
+    if (await fs.realpath(existing) !== expected) return { reason: 'unavailable' };
     await assertChain(chain);
     const version = stat && [fileIdentity(stat), stat.size, String(stat.mtimeNs), String(stat.ctimeNs)];
     return { stat, version: hashBytes(JSON.stringify([chain, version])), reason: stat ? null : 'missing' };
@@ -54,18 +59,34 @@ async function observe(pin, name) {
 /** One review-scoped allowlist. Archive evidence consumes the remaining
  * read budget, but never joins the inventory, search terms or projections. */
 export async function inspectArchive(project, scope, store, settings, budget) {
-  const pin = await pinDirectory(path.dirname(project.destination.path));
-  const folder = targetKey(relativePath(pin, scope.folder));
-  const reserved = [{ kind: 'directory', path: store.root }, ...settings.projects.map(item => item.destination)];
-  async function separate() {
-    for (const destination of reserved) if (await overlaps(folder, destination)) return false;
-    return true;
+  const parent = await pinDirectory(path.dirname(project.destination.path));
+  const pin = { ...parent, canonicalRoot: await fs.realpath(parent.root) };
+  await assertChain(pin.chain);
+  const folders = [targetKey(relativePath(pin, scope.folder)), targetKey(path.join(pin.canonicalRoot, scope.folder))];
+  async function boundary() {
+    if (await overlaps(folders, { kind: 'directory', path: store.root }) ||
+        await overlaps(folders, project.destination)) return 'overlap';
+    let reason = null;
+    for (const other of settings.projects) {
+      if (other.id === project.id) continue;
+      try {
+        if (await overlaps(folders, other.destination)) return 'overlap';
+      } catch (error) {
+        // An inaccessible project cannot authorize a read through an alias.
+        // Keep checking the remaining destinations for definite overlaps.
+        if (!denied.has(error.code) && !drift.has(error.code) && !error.syscall) throw error;
+        reason = 'other-destination-unverified';
+      }
+    }
+    return reason;
   }
-  if (!await separate()) fail('LIBRARY_REVIEW_ARGUMENT', 'Choose a separate archive outside note destinations and private storage.');
+  const blocked = await boundary();
+  if (blocked === 'overlap') fail('LIBRARY_REVIEW_ARGUMENT', 'Choose a separate archive outside note destinations and private storage.');
 
   const targets = new Map(), versions = new Map(), reasons = new Set(), unavailable = [];
   let bytes = budget.bytes;
   async function inspect(name, index) {
+    if (blocked) return { reason: blocked };
     if (index >= budget.notes) return { reason: 'note-limit' };
     const { stat, version, reason } = await observe(pin, name);
     if (version) versions.set(name, version);
@@ -104,11 +125,12 @@ export async function inspectArchive(project, scope, store, settings, budget) {
     reasons: [...reasons].sort(), inspected, total, unavailable };
   async function verify() {
     await assertChain(pin.chain);
+    if (await fs.realpath(pin.root) !== pin.canonicalRoot) return false;
     for (const [name, version] of versions) {
       if ((await observe(pin, name)).version !== version) return false;
     }
     // A short name can acquire a new meaning without changing settings.
-    return separate();
+    return await boundary() === blocked;
   }
   return { targets, coverage, fingerprint: hashBytes(JSON.stringify(observations)), verify };
 }

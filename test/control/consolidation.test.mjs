@@ -235,6 +235,31 @@ test('a candidate can check approved archive citations without bringing their te
   await assert.rejects(f.preview(input), stale);
 });
 
+test('an unavailable project keeps archive evidence unchecked in a preview until a fresh review', async t => {
+  const f = await fixture(t);
+  const { value, hash } = await readSettings(f.store);
+  const root = path.join(f.root, 'second'), other = path.join(root, 'notes');
+  await fs.mkdir(root);
+  const second = createProject({ id: 'second', root, destination: { kind: 'directory', path: other } });
+  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+  await f.write('../archive/trial.md', history);
+  await fs.symlink(path.join(f.root, 'archive'), other, 'junction');
+  const archive = { folder: 'archive', targets: ['trial.md'] };
+  const input = await f.request({ archive });
+  input.candidate.content = content.replace('history.md', '../archive/trial.md');
+  const preview = await f.preview(input);
+  assert.equal(preview.status, 'needs-review');
+  assert.deepEqual(preview.coverage.archive.reasons, ['other-destination-unverified']);
+  assert.equal(preview.references.outgoing.after.unchecked, 1);
+  assert.equal(preview.references.outgoing.after.archived, 0);
+  await fs.unlink(other);
+  await fs.mkdir(other);
+  await assert.rejects(f.preview(input), stale);
+  const fresh = await f.request({ archive });
+  const verified = await f.preview({ ...fresh, candidate: input.candidate });
+  assert.equal(verified.references.outgoing.after.archived, 1);
+});
+
 test('escaped Unicode pages preserve the proposal and bind each continuation to the entire request', async t => {
   const f = await fixture(t);
   const input = await f.request({ logs: true });

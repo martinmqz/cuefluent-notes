@@ -80,6 +80,115 @@ test('review includes healthy and mixed notes, separates protected logs, and mak
 const archive = { folder: 'archive/team', targets: ['history/Trial #1.md'] };
 const reference = '../../../archive/team/history/Trial%20%231.md';
 
+async function addDestination(f, destination) {
+  const { value, hash } = await readSettings(f.store);
+  const root = path.join(f.root, 'second');
+  await fs.mkdir(root);
+  const second = createProject({ id: 'second', root, destination: { kind: 'directory', path: destination } });
+  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+}
+
+test('archive gaps affect referring notes without changing incoming coverage or unrelated suggestions', async t => {
+  const f = await fixture(t);
+  await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));
+  await f.write('other.md', plain('Other', 'An unrelated answer.'));
+  await f.write('logs/2026.md', plain('History', 'A historical record.'));
+  const scope = { dependencies: true, logs: true };
+  const before = await f.review(scope);
+  const after = await f.review({ ...scope, archive });
+  assert.deepEqual(after.coverage.archive.reasons, ['missing']);
+  assert.equal(before.uncheckedDependencies, false);
+  assert.equal(after.uncheckedDependencies, false);
+  assert.equal(before.notes[1].suggestion.action, 'keep');
+  assert.deepEqual(after.notes[1].suggestion, before.notes[1].suggestion);
+  assert.deepEqual(after.notes[0].suggestion.reasons, ['unresolved-reference']);
+  assert.equal((await f.review({ archive, logs: false })).uncheckedDependencies, true);
+});
+
+for (const cause of ['junction', 'denied']) {
+  test('an uncheckable destination in another project limits only archive coverage (' + cause + ')', async t => {
+    const f = await fixture(t);
+    await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));
+    const evidence = await f.write('../archive/team/history/Trial #1.md', plain('Original'));
+    const other = path.join(f.root, 'other-notes');
+    await addDestination(f, other);
+    if (cause === 'junction') {
+      await fs.symlink(path.join(f.root, 'archive'), other, 'junction');
+    } else {
+      const lstat = fs.lstat;
+      t.mock.method(fs, 'lstat', async (file, ...args) => {
+        if (file === other) throw Object.assign(new Error('restricted'), { code: 'EACCES' });
+        return lstat(file, ...args);
+      });
+    }
+    const open = fs.open;
+    t.mock.method(fs, 'open', async (file, ...args) => {
+      assert.notEqual(file, evidence);
+      return open(file, ...args);
+    });
+    const result = await f.review({ archive });
+    assert.deepEqual(result.coverage.archive, { state: 'unavailable', reasons: ['other-destination-unverified'],
+      inspected: 0, total: 1, unavailable: [0] });
+    assert.equal(result.coverage.selection.state, 'complete');
+    assert.equal(result.relations.outgoing.unchecked, 1);
+    assert.ok(result.notes[0].suggestion.reasons.includes('unchecked-archive'));
+    assert.doesNotMatch(JSON.stringify(result), /other-notes|restricted/);
+  });
+}
+
+test('a missing drive root for another destination leaves the lexical boundary in force', async t => {
+  const f = await fixture(t);
+  await addDestination(f, path.join(f.root, 'offline', 'notes'));
+  await f.write('../archive/team/history/Trial #1.md', plain('Original'));
+  await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));
+  // Simulate ENOENT on the root of the next configured destination only.
+  const realpath = fs.realpath, lstat = fs.lstat;
+  let checkingDestinations = false, previous, misses = 0;
+  t.mock.method(fs, 'realpath', async (file, ...args) => {
+    checkingDestinations = file === f.notes;
+    previous = null;
+    return realpath(file, ...args);
+  });
+  t.mock.method(fs, 'lstat', async (file, ...args) => {
+    if (checkingDestinations && previous === f.notes && file === path.parse(f.root).root) {
+      checkingDestinations = false;
+      misses++;
+      throw Object.assign(new Error('absent drive'), { code: 'ENOENT' });
+    }
+    previous = file;
+    return lstat(file, ...args);
+  });
+  const result = await f.review({ archive });
+  assert.ok(misses > 0);
+  assert.equal(result.coverage.archive.state, 'complete');
+  assert.equal(result.relations.outgoing.archived, 1);
+});
+
+test('alternate parent spelling preserves exact archive spellings and canonical overlap checks', async t => {
+  const f = await fixture(t);
+  await f.write('../archive/team/history/Trial #1.md', plain('Original'));
+  await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));
+  const other = path.join(f.root, 'alias');
+  await fs.mkdir(other);
+  await addDestination(f, other);
+  const realpath = fs.realpath;
+  const canonical = path.join(path.dirname(f.root), 'canonical-' + path.basename(f.root));
+  let overlap = false;
+  t.mock.method(fs, 'realpath', async (file, ...args) => {
+    if (overlap && file === other) return path.join(canonical, 'archive');
+    const actual = await realpath(file, ...args);
+    return actual === f.root || actual.startsWith(f.root + path.sep)
+      ? path.join(canonical, path.relative(f.root, actual)) : actual;
+  });
+  const result = await f.review({ archive });
+  assert.equal(result.coverage.archive.state, 'complete');
+  assert.equal(result.relations.outgoing.archived, 1);
+  const wrong = await f.review({ archive: { ...archive, targets: ['history/trial #1.md'] } });
+  assert.equal(wrong.coverage.archive.inspected, 0);
+  overlap = true;
+  await assert.rejects(f.review({ archive }), invalid);
+});
+
 test('a scoped archive verifies eight jumps and one source without listing, importing or following evidence', async t => {
   const f = await fixture(t);
   const scope = { targets: ['guides/team/guide.md'] };
@@ -156,17 +265,13 @@ test('archive inputs are exact, bounded, inert and separate from all configured 
 
 test('a configured destination alias cannot grant archive access to the same directory', async t => {
   const f = await fixture(t);
-  const { value, hash } = await readSettings(f.store);
   const alias = path.join(f.root, 'noteſ');
   // Simulate the alternate existing spelling on case-sensitive volumes too.
   const realpath = fs.realpath;
   try { await fs.mkdir(alias); } catch (error) { if (error.code !== 'EEXIST') throw error; }
   let resolved = f.notes;
   t.mock.method(fs, 'realpath', async (file, ...args) => file === alias ? resolved : realpath(file, ...args));
-  const root = path.join(f.root, 'second');
-  await fs.mkdir(root);
-  const second = createProject({ id: 'second', root, destination: { kind: 'directory', path: alias } });
-  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+  await addDestination(f, alias);
   await assert.rejects(reviewLibrary(f.store, { projectId: 'second', archive: { folder: 'notes', targets: ['topic.md'] } },
     { skillVersion }), invalid);
   const evidence = await f.write('../archive/team/history/Trial #1.md', plain('Record'));
