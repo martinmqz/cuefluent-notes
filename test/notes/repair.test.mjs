@@ -164,6 +164,29 @@ test('a single ref correction preserves a long locator, its version and stored e
   }
 });
 
+test('a long locator path correction checks for duplicates in the final sources in either order', () => {
+  const old = { type: 'document', ref: 'old.md', locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1), version: 'v1' };
+  const moved = { ...old, ref: '../archive/old.md' };
+  const move = (index, target = moved) => ({ op: 'replace-sources', sources: [index], with: target });
+  for (const sources of [[old, moved], [moved, old]]) {
+    const note = generated(false, { sources }), change = move(sources.indexOf(old));
+    refused('REPAIR_SOURCE_CONFLICT', () => constructRepair(note, [change]));
+    const remove = { op: 'remove-sources', sources: [sources.indexOf(moved)] };
+    assert.deepEqual(value(constructRepair(note, [change, remove]).bytes).sources, [moved]);
+    const other = { ...moved, ref: 'other.md' };
+    assert.deepEqual(value(constructRepair(note, [change, move(sources.indexOf(moved), other)]).bytes).sources,
+      sources.map(source => source === old ? moved : other));
+  }
+  const pair = generated(true, { sources: [old, { ...old, ref: 'second.md' }] });
+  refused('REPAIR_SOURCE_CONFLICT', () => constructRepair(pair, [move(0), move(1)]));
+  // A move can collide with a different citation only after its hash is
+  // stripped. Repeating an unchanged ref still allows ordinary hash cleanup.
+  const strip = { op: 'strip-source-hashes' }, hashed = { ...moved, source_hash: sha('a') };
+  refused('REPAIR_SOURCE_CONFLICT', () => constructRepair(generated(false, { sources: [old, hashed] }), [move(0), strip]));
+  const unchanged = generated(false, { sources: [moved, hashed] });
+  assert.deepEqual(value(constructRepair(unchanged, [move(0), strip]).bytes).sources, [moved]);
+});
+
 test('a path correction cannot silently cancel a requested hash removal on the same long source', () => {
   const source = { type: 'document', ref: 'old.md', locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1) };
   const strip = { op: 'strip-source-hashes' };

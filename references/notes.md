@@ -510,8 +510,10 @@ code units, supply its exact locator and version in `with`. Cuefluent refuses
 the path correction if you omit or shorten the locator. Omit the version if
 the original has none. The writer preserves the other stored fields, including
 ones you cannot submit. The usual character rules still apply to the values
-you supply. Use separate operations for separate documents. If you also
-need to remove a hash from that source, do so in a separate repair.
+you supply. Use separate operations for separate documents. If the corrected
+source would duplicate another citation, the preview refuses the correction.
+Review both citations before deciding which to keep. If you also need to
+remove a hash from that source, do so in a separate repair.
 To edit a long locator itself, keep the same `ref`. An edited locator or a
 replacement for multiple sources must fit 512 units.
 
@@ -562,7 +564,7 @@ A preview lists each selected note as one of:
 | `REPAIR_NOTE_MISSING` | There is no note at that target. |
 | `REPAIR_OPERATION_INVALID` | Check the selected sources and aliases for missing entries, overlapping operations or duplicate aliases. Separate a path correction that keeps a longer locator from hash removal on that same source. |
 | `NOTE_SOURCE_LOCATOR` | A longer locator can stay only on a single document with the same locator and version. Check the original before changing its reference. |
-| `REPAIR_SOURCE_CONFLICT` | Two remaining sources would share one reference with different details. Select which to keep, replace or remove. |
+| `REPAIR_SOURCE_CONFLICT` | Two remaining sources would share one identity with different details, or a path correction that preserves a long locator would merge two citations. Select which to keep, replace or remove. |
 | `NOTE_REPAIR_LAYOUT` | The header cannot hold the repair in its existing layout. |
 | `WORKSPACE_TARGET_ALIAS` | The target spelling differs from the existing note; use its exact listed spelling. |
 | `WORKSPACE_LIST_LIMIT` | The target spelling could not be checked within the directory-entry bound. |

@@ -108,7 +108,8 @@ function planSources(operations, sources) {
     }
   }
   // Each slot is a kept source, with the hash keys to drop from it, or a replacement.
-  const slots = [], seen = new Set();
+  const slots = new Map();
+  const moved = slot => slot.refOnly && slot.value.ref !== sources[slot.index].ref;
   sources.forEach((source, index) => {
     const action = actions.get(index);
     if (action?.remove) return;
@@ -121,12 +122,14 @@ function planSources(operations, sources) {
       const drop = hashes && source.type === 'document' ? REPAIR_HASH_FIELDS.filter(key => Object.hasOwn(source, key)) : [];
       slot = { index, drop, value: drop.length ? Object.fromEntries(Object.entries(source).filter(([key]) => !drop.includes(key))) : source };
     }
-    // Exact duplicates collapse onto the first; the same reference with other
-    // details is two claims, which only a selected operation can settle.
-    const key = serializeSources(slot.value);
-    if (!seen.has(key)) { seen.add(key); slots.push(slot); }
+    // Compare the final descriptors in either order. Ordinary duplicates keep
+    // the first slot, but a path correction may never merge two citations.
+    const key = serializeSources(slot.value), previous = slots.get(key);
+    if (!previous) slots.set(key, slot);
+    else if (moved(previous) || moved(slot))
+      fail('REPAIR_SOURCE_CONFLICT', 'The corrected path would merge two citations. Select which source to keep, replace or remove.');
   });
-  return slots;
+  return [...slots.values()];
 }
 
 function repairHeader(metadata, operations) {

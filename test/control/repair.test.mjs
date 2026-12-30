@@ -262,6 +262,23 @@ test('a path correction cannot omit or shorten the stored locator even in automa
   await untouched(f);
 });
 
+test('a long locator path collision across pages refuses just that preview target and blocks automatic saving', async t => {
+  const f = await fixture(t, { saving: 'auto', notes: ['other'] });
+  const source = { type: 'document', ref: 'old.md', locator: 'L'.repeat(NOTE_PROFILE.metadataString) };
+  const moved = { ...source, ref: '../archive/old.md' };
+  const first = Array.from({ length: NOTE_PROFILE.metadataItems - 1 }, (_, i) => ({ type: 'document', ref: `file-${i}.md` }));
+  const original = note('summary', { sources: [source, ...first], cuefluent_source_pages_v1: [[moved]] });
+  await fs.writeFile(f.file('summary'), original);
+  const repairs = [{ target: 'summary.md', operations: [{ op: 'replace-sources', sources: [0], with: moved }] }, ...repairsFor(['other'])];
+  const before = await tree(f.notes), preview = await f.preview(repairs);
+  assert.deepEqual(preview.targets.map(item => [path.basename(item.target), item.state, item.code]), [
+    ['summary.md', 'refused', 'REPAIR_SOURCE_CONFLICT'], ['other.md', 'change', undefined],
+  ]);
+  await code('REPAIR_TARGET_REFUSED', () => f.repair(repairs, preview.proposal));
+  assert.deepEqual(await tree(f.notes), before);
+  await untouched(f);
+});
+
 test('a mixed repair previews the matching path correction and refuses a changed long locator without saving either', async t => {
   const f = await fixture(t, { notes: [] });
   const prefix = 'L'.repeat(SOURCE_LOCATOR_LENGTH);
