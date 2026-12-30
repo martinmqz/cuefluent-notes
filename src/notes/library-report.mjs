@@ -128,6 +128,7 @@ function suggest(file, links, unchecked, destinations) {
   if (links.duplicateIds) reasons.push('duplicate-identity');
   if (links.sharedAliases || links.sharedIds) reasons.push('search-overlap');
   if (links.outgoing.unresolved || links.incoming.unresolved) reasons.push('unresolved-reference');
+  if (links.outgoing.unchecked) reasons.push('unchecked-archive');
   if (links.sharedAttachments) reasons.push('shared-attachment');
   if (links.incoming.occurrences) reasons.push('referenced');
   if (unchecked) reasons.push('unchecked-dependencies');
@@ -178,9 +179,11 @@ export function inspectLibraryScenario(scan, scope, decisions, single) {
  * opted-in protected logs. It cannot establish actual desktop membership. */
 export function buildLibraryReport(scan, scope, decisions, single) {
   const { files, coverage, selection, logs, skipped, choices, leaving, forecast } = inspectLibraryScenario(scan, scope, decisions, single);
-  const graph = buildLibraryGraph(files, leaving);
+  const graph = buildLibraryGraph(files, leaving, scan.archive);
   if (graph.partial) for (const part of Object.values(coverage)) gap(part, 'graph-limit');
-  const unchecked = Object.values(coverage).some(part => part.state !== 'complete');
+  // Archive targets supply outgoing evidence only. A gap there belongs to
+  // the notes that cite it, regardless of incoming dependency coverage.
+  const unchecked = [coverage.selection, coverage.dependencies, coverage.logs].some(part => part.state !== 'complete');
   const { projectId, folder, targets, topic, id, from, to } = scope;
   const selected = files.filter(file => file.selected);
   const destinations = new Map(selected.filter(file => !leaving.has(file.name) && !file.analysis.log &&

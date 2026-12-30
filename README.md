@@ -44,6 +44,11 @@ or a newer Node 26 patch must be the Node the client launches; see
    to spot missing aliases, competing answers and broken evidence links.
    The preview leaves your files and desktop Library unchanged. Check the
    actual result order in Cuefluent.
+6. To verify archived evidence, ask **"Check the links and sources in my
+   rollout guide against `trial.md` in the sibling `notes-archive` folder."**
+   [Archive verification](references/commands.md#verify-archived-references)
+   reads only the archived files you approve. They stay outside the search
+   model. No file moves or changes.
 
 Automatic tracking includes existing and new chats from their next prompt after
 it is enabled. Earlier history stays excluded, and explicit untrack opt-outs remain.

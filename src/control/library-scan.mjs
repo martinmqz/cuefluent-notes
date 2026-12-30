@@ -257,5 +257,6 @@ export async function scanLibrary(input, { folder, targets, dependencies = false
     }
   }
   return { files, coverage, directoryNames, blockedNames, fingerprint: digest.digest('hex'),
+    remaining: { notes: Math.max(0, limits.notes - attempts), bytes: remaining },
     ...(revalidate ? { verifyInventory } : {}) };
 }

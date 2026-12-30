@@ -18,6 +18,7 @@
   "src/control/doctor.mjs",
   "src/control/execute.mjs",
   "src/control/invocations.mjs",
+  "src/control/library-archive.mjs",
   "src/control/library-review.mjs",
   "src/control/library-scan.mjs",
   "src/control/project-tools.mjs",

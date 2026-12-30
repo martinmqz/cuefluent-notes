@@ -250,6 +250,26 @@ It checks at most 1,024 attachment names and file identities without reading
 their contents. A single-file destination never enumerates neighboring
 files. The review skips version-control and recycle folders.
 
+For [archive verification](commands.md#verify-archived-references), name
+one sibling folder or a subfolder and 1–128 distinct Markdown files.
+The combined folder and filename allow up to 16 directory levels.
+Use exact portable spellings without absolute paths, traversal, version
+control, recycle or `logs` components. The folder must be separate from
+private storage and every configured note destination. File destinations
+cannot use this option. Symbolic links and multiply linked files are
+ineligible. The plugin never enumerates the archive.
+
+Approved files share the remaining note and byte budget after the main
+scan. At the note limit the plugin still checks the approved paths for
+changes without opening file contents. A replacement, creation or deletion
+invalidates the review even when coverage reports `note-limit`.
+Missing files, access failures, unsafe paths, unsupported or invalid
+notes, archived logs and limits reduce archive coverage. For a link to
+match, climb directly to the parent of the notes folder, then descend
+to the exact approved file. Encoded traversal, queries, images and prose
+hints cannot establish an archive match. The tool checks heading anchors
+and document paths without returning archive contents.
+
 Each page rechecks the inventory. Keep the same inputs until `next` is null.
 Results fit 48 KiB. Headings, aliases and IDs each show up to 20 whole
 items, up to 512 bytes per item and 2 KiB per list. Relationship details
