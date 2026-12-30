@@ -2,8 +2,9 @@ import { NOTE_PROFILE } from './profile.mjs';
 import { librarySectionForFragment, resolveLibraryReference } from './library-analysis.mjs';
 
 const incoming = () => ({ occurrences: 0, retained: 0, internal: 0, departing: 0, logs: 0, sources: 0, unresolved: 0 });
-const outgoing = () => ({ resolved: 0, attachments: 0, sources: 0, unresolved: 0, hints: 0, ambiguous: 0, external: 0 });
-const counts = () => ({ incoming: incoming(), outgoing: outgoing(), duplicateIds: 0, sharedIds: 0, sharedAliases: 0, repeatedSections: 0, sharedAttachments: 0 });
+const outgoing = archive => ({ resolved: 0, attachments: 0, sources: 0, unresolved: 0, hints: 0, ambiguous: 0, external: 0,
+  ...(archive ? { archived: 0, unchecked: 0 } : {}) });
+const counts = archive => ({ incoming: incoming(), outgoing: outgoing(archive), duplicateIds: 0, sharedIds: 0, sharedAliases: 0, repeatedSections: 0, sharedAttachments: 0 });
 const basename = name => name.slice(name.lastIndexOf('/') + 1).normalize('NFC').toLowerCase();
 const readable = file => file?.analysis && file.analysis.health.status !== 'unreadable';
 // An inspected but invalid file still has an inventory row. Its spelling
@@ -12,7 +13,7 @@ const valid = file => readable(file) && ['absent', 'supported'].includes(file.an
   && !file.analysis.gaps.includes('note-invalid');
 const location = reference => reference.sourceIndex !== undefined ? { sourceIndex: reference.sourceIndex }
   : reference.line !== undefined ? { line: reference.line } : {};
-const priorities = new Map([['repeated-section', 0], ['unresolved', 1], ['incoming', 3], ['outgoing', 3]]);
+const priorities = new Map([['repeated-section', 0], ['unresolved', 1], ['unchecked', 1], ['incoming', 3], ['outgoing', 3]]);
 const priority = item => priorities.get(item.kind) ?? 2;
 
 // Samples locate evidence, never replay a raw reference. Keep the most useful
@@ -62,12 +63,12 @@ function collisions(visible, totals, index, field, kind) {
 /** Cross-note facts for one authorized scan. Inputs outside the selection may
  * establish incoming dependencies, but never contribute paths, lines, titles
  * or text to the returned rows. No resolver opens files or follows a URL. */
-export function buildLibraryGraph(files, leaving = new Set()) {
+export function buildLibraryGraph(files, leaving = new Set(), archive) {
   const byName = new Map(), visible = new Map(), targets = new Map(), basenames = new Map();
-  const totals = { ...counts(), affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
+  const totals = { ...counts(archive), affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
     logReferences: 0, logUnresolved: 0, unresolvedReferences: 0 };
   for (const file of files) {
-    if (file.kind === 'note' && file.selected && readable(file)) byName.set(file.name, { ...counts(), details: [], omitted: 0 });
+    if (file.kind === 'note' && file.selected && readable(file)) byName.set(file.name, { ...counts(archive), details: [], omitted: 0 });
     if (file.kind !== 'attachment' && !valid(file)) continue;
     targets.set(file.name, file);
     if (file.kind === 'note') {
@@ -82,9 +83,25 @@ export function buildLibraryGraph(files, leaving = new Set()) {
   for (const file of files) {
     if (!readable(file)) continue;
     const { name, analysis } = file, row = byName.get(name), log = file.kind === 'log', owned = new Set();
+    const approved = row && !analysis.log ? archive : undefined;
     for (const reference of analysis.references) {
       if (--remaining < 0) break;
-      const resolved = resolveLibraryReference(name, reference);
+      const resolved = resolveLibraryReference(name, reference, approved);
+      if (resolved.kind === 'archive') {
+        const { archiveIndex, check } = resolved;
+        const position = { reference: reference.kind, ...location(reference), archiveIndex };
+        if (check.status === 'resolved') {
+          row.outgoing.resolved++;
+          row.outgoing.archived++;
+          if (reference.kind === 'source') row.outgoing.sources++;
+          detail(row, { kind: 'outgoing', ...position });
+        } else {
+          row.outgoing[check.status]++;
+          if (check.status === 'unresolved') totals.unresolvedReferences++;
+          detail(row, { kind: check.status, ...position, reason: check.reason });
+        }
+        continue;
+      }
       if (resolved.kind === 'external') {
         if (row) row.outgoing.external++;
         continue;

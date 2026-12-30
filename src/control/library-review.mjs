@@ -6,10 +6,19 @@ import { assertRelativeName } from '../storage/paths.mjs';
 import { readSettings } from '../storage/store.mjs';
 import { excludedInspectionFolder, targetKey } from '../processing/workspace.mjs';
 import { buildLibraryReport } from '../notes/library-report.mjs';
+import { inspectArchive } from './library-archive.mjs';
 import { LIBRARY_SCAN_LIMITS, scanLibrary } from './library-scan.mjs';
 import { REVIEW_PAGE_BYTES } from './review.mjs';
 
 const name = { type: 'string', minLength: 1, maxLength: 32768 };
+const archive = {
+  type: 'object', required: ['folder', 'targets'], additionalProperties: false,
+  description: 'Only with permission, verify references against these exact archived Markdown files. Directory destinations only.',
+  properties: {
+    folder: { ...name, description: 'Sibling archive folder relative to the notes directory’s parent. May include subfolders.' },
+    targets: { type: 'array', minItems: 1, maxItems: 128, items: name, description: 'Exact Markdown names relative to that archive folder, in index order.' },
+  },
+};
 const date = { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' };
 const actions = ['keep', 'consolidate', 'archive-candidate', 'review'];
 const decision = { type: 'object', required: ['target', 'action'], additionalProperties: false, properties: {
@@ -29,6 +38,7 @@ export const LIBRARY_REVIEW_SCHEMA = {
     to: { ...date, description: 'Last UTC update date, inclusive.' },
     dependencies: { type: 'boolean', description: 'Also inspect other ordinary notes across this destination for dependencies. Requires permission.' },
     logs: { type: 'boolean', description: 'Separately inspect protected logs for references. Requires permission.' },
+    archive,
     snapshot: { type: 'string', maxLength: 129, pattern: '^[a-f0-9]{64}:[a-f0-9]{64}$', description: 'The inventory snapshot, required when modeling decisions.' },
     decisions: { type: 'array', maxItems: 128, items: decision, description: 'Complete hypothetical selection. Omitted notes stay. No decisions are saved or applied.' },
     cursor: { type: 'string', maxLength: 134, pattern: '^[a-f0-9]{64}:[a-f0-9]{64}:[1-9][0-9]{0,3}$' },
@@ -78,6 +88,18 @@ function choice(input) {
   return { target, action: item.action, destination, retain: item.retain ?? false };
 }
 
+function archiveScope(input) {
+  const fieldsInScope = fields(input, archive.required, [], invalid);
+  const folder = relative(fieldsInScope.folder, true);
+  const targets = list(fieldsInScope.targets, archive.properties.targets, value => {
+    const target = relative(value);
+    const full = relative(folder + '/' + target);
+    if (full.split('/').some(part => targetKey(part) === 'logs')) invalid();
+    return target;
+  });
+  return { folder, targets };
+}
+
 /** Copy only advertised inert fields. The connector and the CLI share this
  * boundary, including when no private store is configured. */
 export function libraryArguments(input) {
@@ -102,7 +124,9 @@ export function libraryArguments(input) {
   const targets = 'targets' in args ? list(args.targets, properties.targets, relative) : undefined;
   const decisions = 'decisions' in args ? list(args.decisions, properties.decisions, choice) : [];
   const { projectId, cursor, snapshot, folder, topic, id, from, to, dependencies = false, logs = false } = args;
-  return { scope: { projectId, folder, targets, topic, id, from, to, dependencies, logs }, decisions, cursor, snapshot };
+  const scope = { projectId, folder, targets, topic, id, from, to, dependencies, logs };
+  if ('archive' in args) scope.archive = archiveScope(args.archive);
+  return { scope, decisions, cursor, snapshot };
 }
 
 /** Both response representations, including escaped text, must fit the
@@ -137,8 +161,16 @@ export async function inspectLibrary(store, { scope, decisions, cursor, snapshot
   const [priorSelection, priorInventory, offset] = cursor?.split(':') ?? [];
   if ((expected && !expected.startsWith(boundary + ':')) || (cursor && priorSelection !== selection)) changed();
   const single = project.destination.kind === 'file';
-  if (single && (scope.folder || scope.dependencies || scope.logs)) invalid();
-  const scan = await scanLibrary(project, { ...scope, skillVersion, limits, revalidate });
+  if (single && (scope.folder || scope.dependencies || scope.logs || scope.archive)) invalid();
+  const scan = await scanLibrary(project, { ...scope, skillVersion, limits, revalidate: revalidate || !!scope.archive });
+  if (scope.archive) {
+    const result = await inspectArchive(project, scope.archive, store, before.value, scan.remaining);
+    scan.archive = result.targets;
+    scan.coverage.archive = result.coverage;
+    scan.fingerprint = digest([scan.fingerprint, result.fingerprint]);
+    const verifyNotes = scan.verifyInventory;
+    scan.verifyInventory = async () => await verifyNotes() && await result.verify();
+  }
   const snapshot = boundary + ':' + scan.fingerprint;
   if ((expected && expected !== snapshot) || (cursor && priorInventory !== scan.fingerprint)) changed();
   async function verifySettings() {
@@ -152,6 +184,7 @@ export async function reviewLibrary(store, input, options) {
   if (!store) return { state: 'unconfigured', message: 'Set up a note destination first.' };
   const { single, scan, snapshot, selection, offset, verifySettings } = await inspectLibrary(store, args, options);
   const report = buildLibraryReport(scan, args.scope, args.decisions, single);
+  if (scan.archive && !await scan.verifyInventory()) changed();
   await verifySettings();
   return page(report, snapshot, selection + ':' + scan.fingerprint, offset);
 }

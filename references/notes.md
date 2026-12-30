@@ -266,6 +266,36 @@ suggestion is deliberately narrow. It requires identical single-section
 files without references. The assistant can propose additional groups after
 reading the originals and comparing their meaning.
 
+### Archive results
+
+An [approved archive list](commands.md#verify-archived-references) adds
+`coverage.archive`. Compare `inspected` with `total`. Each number in
+`unavailable` is a zero-based position in that list. Reasons describe
+gaps across the list. A complete file check can still reveal a broken
+heading link.
+
+For selected ordinary notes, `relations.outgoing.archived` counts verified
+archive references within `resolved`. A document source also counts toward
+`sources`. The preview shows the same subset in
+`references.outgoing.before.archived` and `after.archived`. An
+`archiveIndex` points to the requested file. Use the referring line or
+source index to locate the citation. Review details are sampled.
+
+- `missing-target` and `missing-heading` are unresolved. A link without
+  a fragment addresses the first section. A source without a fragment
+  covers the whole note. Check free-form locators manually.
+- An `unchecked` archive result means the file could not be safely
+  verified. Keep the uncertainty visible. A file outside the approved
+  list stays unverified even when it has the same basename.
+- Archive checks run on the selected notes and proposed summary only.
+  They never follow references inside archived files. A verified link
+  establishes a destination. Read the passage separately with permission
+  to check its meaning. Desktop navigation still needs a live check.
+
+Archive files stay out of search terms, collisions, incoming dependency
+scans and scenario counts. Keep only original notes in the selected
+inventory as contributors and evidence mappings.
+
 ### Proposing a smaller set
 
 For each selected file or section, give the primary question, a reason, the
@@ -279,7 +309,7 @@ proposed destination and unresolved dependencies. Use these four choices.
 | Review | The note is mixed, contradictory, private, only partly inspected or otherwise uncertain. Leave it in place. |
 
 Use the same snapshot to model the user's choices. `scenario.original`
-counts all inspected readable Markdown files in the authorized scan,
+counts inspected readable Markdown files in the configured destination,
 including any inspected logs. The forecast removes only whole files from
 that hypothetical search set. A shared new destination counts once. An
 edit to an existing destination adds no file. Section-only contributions use

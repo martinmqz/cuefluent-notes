@@ -51,6 +51,7 @@ private request file with `review-library --request /absolute/private/review.jso
 | `from`, `to` | Inclusive UTC dates (`YYYY-MM-DD`) for the supported header's `updated` timestamp. `selection.undated` counts otherwise matching notes missing that date. |
 | `dependencies` | Set to `true` only with permission to inspect other ordinary notes in the same configured directory. They can contribute to counts without being listed. |
 | `logs` | Separately opt in to protected log reference counts. Both permissions default to false. Neither can widen a file destination. |
+| `archive` | [Verify archived references](#verify-archived-references) against an explicitly approved sibling folder and exact list of Markdown files. Omit to keep the archive outside the read scope. |
 | `snapshot`, `decisions` | Model choices on the inspected snapshot. Omitted files stay. Repeat all filters. |
 | `cursor` | Continue with the previous page's `next` and otherwise identical inputs until it is null. |
 
@@ -71,6 +72,39 @@ to the settings, scope or inspected inputs invalidates the snapshot. On
 `LIBRARY_REVIEW_CHANGED`, restart without a snapshot, decisions or cursor.
 See [interpreting the report](notes.md#review-my-notes) and
 [inspection limits](limits.md#library-review-limits).
+
+### Verify archived references
+
+For a directory destination, agree on the archive folder and each file
+before the review. The following request reads one guide and one archived
+file. Given a notes folder named `notes`, the guide is
+`notes/guides/rollout.md` and the evidence is
+`notes-archive/team/meetings/trial.md`.
+
+```json
+{
+  "projectId": "example-project",
+  "targets": ["guides/rollout.md"],
+  "archive": {
+    "folder": "notes-archive/team",
+    "targets": ["meetings/trial.md"]
+  }
+}
+```
+
+Use forward slashes. Give `archive.folder` relative to the **parent of the
+notes directory** and `archive.targets` relative to that folder. Only the
+links and document sources in a note use `..`. For example, the guide can
+link to `../../notes-archive/team/meetings/trial.md#checks` and cite
+`../../notes-archive/team/meetings/trial.md` as a whole document.
+Use the exact filename in the request. In a link, encode a space as
+`%20` and a literal `#` in the filename as `%23`.
+
+Repeat the same archive list in order for every page, modeled choice and
+consolidation preview. Restart with a fresh review if a file changes or
+permission changes. The option applies only to this request. It grants no
+permission to browse siblings, move a file, repair a source, enroll a chat
+or change search settings. See [archive results](notes.md#archive-results).
 
 ### Preview a consolidation
 

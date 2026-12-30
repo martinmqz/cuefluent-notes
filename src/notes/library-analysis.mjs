@@ -193,10 +193,20 @@ export function analyzeLibraryNote(bytes) {
   return result;
 }
 
-/** Derive a candidate within the authorized destination without touching any
- * path. Only exact spelling in the inspected inventory can confirm a target.
- * Decode each component once, as Cuefluent's relativeNoteReference does. */
-export function resolveLibraryReference(from, { kind, value }) {
+// Archive checks disclose only the requested index and match status. Never
+// turn the archive into a set of ordinary targets or return its headings.
+function archiveCheck(entry, kind, fragment) {
+  if (entry.status === 'missing') return { status: 'unresolved', reason: 'missing-target' };
+  if (entry.status !== 'read') return { status: 'unchecked', reason: 'unavailable' };
+  if (!fragment && kind === 'source') return { status: 'resolved' };
+  if (librarySectionForFragment(entry.analysis, fragment)) return { status: 'resolved' };
+  return fragment ? { status: 'unresolved', reason: 'missing-heading' } : { status: 'unchecked', reason: 'unavailable' };
+}
+
+/** Derive a candidate without touching any path. Only exact spelling in the
+ * inspected inventory can confirm a target. Decode each component once, as
+ * Cuefluent's relativeNoteReference does. */
+export function resolveLibraryReference(from, { kind, value }, archive) {
   const unresolved = { kind: 'unresolved' };
   if (kind === 'hint' || !value || value.length > 32768 || value !== value.trim()) return unresolved;
   if (/^(?:https?:\/\/|mailto:)/i.test(value)) return { kind: 'external' };
@@ -211,15 +221,25 @@ export function resolveLibraryReference(from, { kind, value }) {
     const fragment = split < 0 ? null : decodeURIComponent(value.slice(split + 1)) || null;
     if (!file) return kind === 'link' && fragment ? { kind: 'note', target: from, fragment } : unresolved;
     const parts = from.split('/').slice(0, -1);
-    for (const raw of file.split('/')) {
+    // A sibling reference must climb straight to the destination's parent.
+    // No intermediate descent, encoded traversal or extra ascent is allowed.
+    const prefix = archive && (kind === 'link' || kind === 'source') ? '../'.repeat(parts.length + 1) : '';
+    const sibling = prefix.length > 0 && file.startsWith(prefix);
+    if (sibling) parts.length = 0;
+    for (const raw of (sibling ? file.slice(prefix.length) : file).split('/')) {
       const part = decodeURIComponent(raw);
-      if (!part || /[\\/:\p{Cc}\p{Cs}]/u.test(part) || (raw !== part && (part === '.' || part === '..'))) return unresolved;
+      if (!part || /[\\/:\p{Cc}\p{Cs}]/u.test(part)) return unresolved;
+      if ((sibling || raw !== part) && (part === '.' || part === '..')) return unresolved;
       if (part === '.') continue;
       if (part === '..') { if (!parts.pop()) return unresolved; }
       else parts.push(part);
     }
     if (/(?:^|\/)\.{1,2}$/.test(file)) return unresolved;
     const target = parts.join('/');
+    if (sibling) {
+      const entry = isMarkdownPath(target, path.posix) && archive.get(target);
+      return entry ? { kind: 'archive', archiveIndex: entry.index, check: archiveCheck(entry, kind, fragment) } : unresolved;
+    }
     if (isMarkdownPath(target, path.posix)) return kind === 'image' ? unresolved : { kind: 'note', target, fragment };
     if (kind !== 'image' && !path.posix.extname(target)) return unresolved;
     return { kind: 'attachment', target, fragment };

@@ -1,0 +1,114 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fail } from '../core/errors.mjs';
+import { analyzeLibraryNote } from '../notes/library-analysis.mjs';
+import { NOTE_PROFILE } from '../notes/profile.mjs';
+import { targetKey } from '../processing/workspace.mjs';
+import { hashBytes, readSnapshot } from '../storage/files.mjs';
+import { assertChain, assertRegularFile, fileIdentity, inspectAncestors, isWithin,
+  lstatOrNull, pinDirectory, relativePath, sameIdentity } from '../storage/paths.mjs';
+
+const changed = () => fail('LIBRARY_REVIEW_CHANGED', 'Restart the review with the current archive evidence.');
+const denied = new Set(['EACCES', 'EPERM', 'EBUSY', 'ELOOP', 'ENAMETOOLONG', 'ENOTDIR', 'PATH_UNSAFE', 'PATH_INVALID']);
+const drift = new Set(['ENOENT', 'PATH_MISSING', 'PATH_CHANGED', 'FILE_MISSING', 'FILE_CHANGED', 'READ_LIMIT_EXCEEDED']);
+
+// A configured root can itself be an alternate spelling (for example,
+// a Windows short name). Canonicalize existing directory prefixes only.
+// Never list another destination or open a configured file to check this.
+async function overlaps(folder, { kind, path: reserved }) {
+  function intersects(other) {
+    const key = targetKey(other);
+    return isWithin(folder, key) || isWithin(key, folder);
+  }
+  if (intersects(reserved)) return true;
+  const directory = kind === 'file' ? path.dirname(reserved) : reserved;
+  const chain = await inspectAncestors(directory, { allowMissing: true });
+  const prefix = chain.at(-1).path;
+  const canonical = await fs.realpath(prefix);
+  await assertChain(chain);
+  return intersects(path.join(canonical, path.relative(prefix, reserved)));
+}
+
+// Only the explicit request supplies filesystem names. Never enumerate an
+// archive, resolve a path from note text or follow a link in the archive.
+async function observe(pin, name) {
+  const location = relativePath(pin, name), parent = path.dirname(location);
+  try {
+    const chain = await inspectAncestors(parent, { allowMissing: true });
+    const stat = chain.at(-1).path === parent ? await lstatOrNull(location) : null;
+    if (stat) assertRegularFile(location, stat);
+    // Refuse alternate spellings on case-insensitive filesystems, including
+    // Windows short names. Check links first, even for an absent leaf.
+    const existing = stat ? location : chain.at(-1).path;
+    if (await fs.realpath(existing) !== existing) return { reason: 'unavailable' };
+    await assertChain(chain);
+    const version = stat && [fileIdentity(stat), stat.size, String(stat.mtimeNs), String(stat.ctimeNs)];
+    return { stat, version: hashBytes(JSON.stringify([chain, version])), reason: stat ? null : 'missing' };
+  } catch (error) {
+    if (drift.has(error.code)) changed();
+    if (denied.has(error.code)) return { reason: 'unavailable' };
+    throw error;
+  }
+}
+
+/** One review-scoped allowlist. Archive evidence consumes the remaining
+ * read budget, but never joins the inventory, search terms or projections. */
+export async function inspectArchive(project, scope, store, settings, budget) {
+  const pin = await pinDirectory(path.dirname(project.destination.path));
+  const folder = targetKey(relativePath(pin, scope.folder));
+  const reserved = [{ kind: 'directory', path: store.root }, ...settings.projects.map(item => item.destination)];
+  async function separate() {
+    for (const destination of reserved) if (await overlaps(folder, destination)) return false;
+    return true;
+  }
+  if (!await separate()) fail('LIBRARY_REVIEW_ARGUMENT', 'Choose a separate archive outside note destinations and private storage.');
+
+  const targets = new Map(), versions = new Map(), reasons = new Set(), unavailable = [];
+  let bytes = budget.bytes;
+  async function inspect(name, index) {
+    if (index >= budget.notes) return { reason: 'note-limit' };
+    const { stat, version, reason } = await observe(pin, name);
+    if (version) versions.set(name, version);
+    if (reason) return { reason };
+    if (stat.size > NOTE_PROFILE.fileBytes) return { reason: 'oversize' };
+    if (stat.size > bytes) return { reason: 'byte-limit' };
+    bytes -= stat.size;
+    let snapshot;
+    try {
+      snapshot = await readSnapshot(pin, name, { maxBytes: stat.size });
+    } catch (error) {
+      if (drift.has(error.code)) changed();
+      if (denied.has(error.code)) return { reason: 'unavailable' };
+      throw error;
+    }
+    if (!sameIdentity(stat, snapshot.identity)) changed();
+    const { log, gaps, sections } = analyzeLibraryNote(snapshot.bytes);
+    // Limits on outgoing references and ID hints do not affect the anchor
+    // sequence. Require a usable note and retain only its navigation keys.
+    if (log || gaps.some(gap => gap !== 'reference-limit' && gap !== 'id-limit') || !sections.length)
+      return { hash: snapshot.hash, reason: 'unusable' };
+    return { hash: snapshot.hash, analysis: { sections: sections.map(({ anchors }) => ({ anchors })) } };
+  }
+
+  const observations = [];
+  for (const [index, relative] of scope.targets.entries()) {
+    const name = scope.folder + '/' + relative;
+    const { hash, analysis, reason } = await inspect(name, index);
+    observations.push([name, versions.get(name), hash, reason]);
+    if (reason) { reasons.add(reason); unavailable.push(index); }
+    const status = analysis ? 'read' : reason === 'missing' ? 'missing' : 'unavailable';
+    targets.set(name, { kind: 'archive', index, status, analysis });
+  }
+  const total = targets.size, inspected = total - unavailable.length;
+  const coverage = { state: !unavailable.length ? 'complete' : inspected ? 'partial' : 'unavailable',
+    reasons: [...reasons].sort(), inspected, total, unavailable };
+  async function verify() {
+    await assertChain(pin.chain);
+    for (const [name, version] of versions) {
+      if ((await observe(pin, name)).version !== version) return false;
+    }
+    // A short name can acquire a new meaning without changing settings.
+    return separate();
+  }
+  return { targets, coverage, fingerprint: hashBytes(JSON.stringify(observations)), verify };
+}

@@ -207,6 +207,34 @@ test('reserves transport space for a continuation before scanning the notes', as
   await assert.rejects(f.preview(input), { code: 'CONTROL_REQUEST_LIMIT' });
 });
 
+test('a candidate can check approved archive citations without bringing their terms into search', async t => {
+  const f = await fixture(t, { saving: 'auto' });
+  const archive = { folder: 'archive', targets: ['team/old.md'] };
+  const ref = '../../archive/team/old.md';
+  await f.write('../archive/team/old.md', '# Hidden original\n\n## Result\n<!-- aliases: OnlyInArchive -->\nOriginal finding.\n');
+  await f.write('guides/history.md', history);
+  const input = await f.request({ archive, folder: 'guides' }, 'guides/summary.md');
+  input.candidate.content = content.replace('history.md#verification', ref + '#result');
+  input.candidate.sources = [{ type: 'document', ref }];
+  const before = await tree(f.root);
+  const { pages, parts } = await collect(f.preview, input);
+  assert.equal(pages[0].coverage.archive.inspected, 1);
+  assert.equal(pages[0].references.outgoing.after.archived, 2);
+  assert.equal(pages[0].references.outgoing.after.unresolved, 0);
+  assert.deepEqual(parts.references.filter(item => item.kind === 'reference').map(item => item.after.archiveIndex), [0, 0]);
+  assert.doesNotMatch(JSON.stringify(pages), /Hidden original|OnlyInArchive|Original finding/);
+  assert.deepEqual(await tree(f.root), before);
+  const { archive: omitted, ...noPermission } = input;
+  await assert.rejects(f.preview(noPermission), stale);
+  const changed = { ...input, candidate: { ...input.candidate, content: input.candidate.content.replace('#result', '#absent') } };
+  const bad = await collect(f.preview, changed);
+  assert.equal(bad.pages[0].references.outgoing.after.archived, 1);
+  assert.equal(bad.parts.references.find(item => item.reference === 'link').after.reason, 'missing-heading');
+  assert.equal(bad.pages[0].status, 'needs-review');
+  await f.write('../archive/team/old.md', history);
+  await assert.rejects(f.preview(input), stale);
+});
+
 test('escaped Unicode pages preserve the proposal and bind each continuation to the entire request', async t => {
   const f = await fixture(t);
   const input = await f.request({ logs: true });

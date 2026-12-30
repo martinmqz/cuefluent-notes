@@ -5,8 +5,9 @@ const log = file => file.kind === 'log' || file.analysis?.log;
 const selected = file => file?.kind === 'note' && file.selected && !log(file);
 const usable = file => ['supported', 'absent'].includes(file?.analysis?.health.status) &&
   !file.analysis.gaps.includes('note-invalid');
-const counts = () => ({ resolved: 0, unresolved: 0, unchecked: 0, external: 0, hints: 0, sources: 0 });
-const changes = () => ({ before: counts(), after: counts(), added: 0, removed: 0, unchanged: 0,
+const counts = archive => ({ resolved: 0, unresolved: 0, unchecked: 0, external: 0, hints: 0, sources: 0,
+  ...(archive ? { archived: 0 } : {}) });
+const changes = archive => ({ before: counts(archive), after: counts(archive), added: 0, removed: 0, unchanged: 0,
   broken: 0, fixed: 0, preexisting: 0, retargeted: 0 });
 
 // Findings carry positions, never a raw href, attachment name, source value or
@@ -35,10 +36,11 @@ function inspect(reference, resolved, target, area) {
   return section ? { status: 'resolved', section } : { status: 'unchecked', reason: 'unavailable' };
 }
 
-function detail({ reference, target, check }, leaving) {
+function detail({ reference, resolved, target, check }, leaving) {
   const { status, reason, section } = check;
   return { status, ...(reason ? { reason } : {}),
     ...(reference.kind === 'source' ? { sourceIndex: reference.sourceIndex } : { line: reference.line }),
+    ...(resolved.kind === 'archive' ? { archiveIndex: resolved.archiveIndex } : {}),
     ...(selected(target) ? { target: target.name, ...(leaving?.has(target.name) ? { excluded: true } : {}),
       ...(section ? { relatedLine: section.line } : {}) } : {}) };
 }
@@ -93,14 +95,14 @@ function* pairs(previous, proposed) {
 
 /** Compare only the draft's references and edges into its destination. The
  * projected search filter leaves every original available for resolution. */
-export function compareReferences({ files, candidate, leaving = new Set(), evidence = [], coverage, scope = {}, emit,
+export function compareReferences({ files, candidate, leaving = new Set(), evidence = [], coverage, scope = {}, archive, emit,
   limit = NOTE_PROFILE.corpusNodes }) {
   const current = new Map(files.map(file => [file.name, file]));
   const previous = current.get(candidate.name);
   const targets = scope.targets && new Set(scope.targets);
   const filtered = scope.topic || scope.id || scope.from || scope.to;
   const affected = new Set();
-  const result = { blocked: false, needsReview: false, partial: false, incoming: changes(), outgoing: changes(),
+  const result = { blocked: false, needsReview: false, partial: false, incoming: changes(), outgoing: changes(archive),
     affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
     logReferences: ['out-of-scope', 'unavailable'].includes(coverage?.logs?.state) ? null : 0,
     evidence: { verified: 0, missing: 0, unchecked: 0 } };
@@ -162,6 +164,7 @@ export function compareReferences({ files, candidate, leaving = new Set(), evide
       if (!item) continue;
       count[item.check.status]++;
       if (item.reference.kind === 'source') count.sources++;
+      if (item.resolved.kind === 'archive' && item.check.status === 'resolved') count.archived++;
     }
     if (after) countEdge(from, after);
     if (['removed', 'retargeted'].includes(change) || (compareAnswers && answerChanged === null) ||
@@ -176,6 +179,7 @@ export function compareReferences({ files, candidate, leaving = new Set(), evide
   }
 
   function edge(reference, resolved, proposed) {
+    if (resolved.kind === 'archive') return { reference, resolved, check: resolved.check };
     const name = resolved.target, destination = name === candidate.name;
     const target = proposed && destination ? candidate : current.get(name);
     // A supplied link to a guessed dependency or log must not test whether
@@ -195,7 +199,7 @@ export function compareReferences({ files, candidate, leaving = new Set(), evide
     if (file.analysis.gaps.includes('reference-limit')) result.needsReview = result.partial = true;
     for (const reference of file.analysis.references) {
       if (!charge(file.name, reference.value)) return incomplete();
-      const item = edge(reference, resolveLibraryReference(file.name, reference), file === candidate);
+      const item = edge(reference, resolveLibraryReference(file.name, reference, selected(file) ? archive : undefined), file === candidate);
       (file === candidate ? draft : old).push(item);
     }
   }

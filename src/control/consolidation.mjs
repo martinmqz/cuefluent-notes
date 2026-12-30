@@ -242,7 +242,7 @@ export async function previewConsolidation(store, input, options = {}) {
     candidate: { name: candidate.target, kind: 'note', selected: true, status: 'read', analysis } };
   const termRows = records(), referenceRows = records();
   const terms = compareTerms({ ...context, questions, emit: termRows.emit });
-  const references = compareReferences({ ...context, evidence, emit: referenceRows.emit });
+  const references = compareReferences({ ...context, archive: scan.archive, evidence, emit: referenceRows.emit });
   const scenario = scenarios(forecast, existing, analysis.health, Buffer.byteLength(candidate.content), !drafts.length);
   const needsReview = terms.needsReview || references.needsReview || !questions.length || !evidence.length ||
     analysis.gaps.length || Object.values(coverage).some(group => group.state !== 'complete');

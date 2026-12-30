@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createProject } from '../../src/core/settings.mjs';
 import { initializeStore, readSettings, updateSettings } from '../../src/storage/store.mjs';
 import { createGeneratedNote } from '../../src/notes/index.mjs';
+import { createAnnualLog } from '../../src/logs/index.mjs';
 import { reviewLibrary } from '../../src/control/library-review.mjs';
 import { createDirectNoteTools } from '../../src/control/direct-notes.mjs';
 import { createControlBridge } from '../../src/client/control-server.mjs';
@@ -74,6 +75,175 @@ test('review includes healthy and mixed notes, separates protected logs, and mak
   assert.equal(result.scenario.original.sections, 6);
   assert.equal(result.next, null);
   assert.deepEqual(await snapshotTree(f.root), before);
+});
+
+const archive = { folder: 'archive/team', targets: ['history/Trial #1.md'] };
+const reference = '../../../archive/team/history/Trial%20%231.md';
+
+test('a scoped archive verifies eight jumps and one source without listing, importing or following evidence', async t => {
+  const f = await fixture(t);
+  const scope = { targets: ['guides/team/guide.md'] };
+  const links = Array.from({ length: 8 }, (_, i) => '[check](' + reference + '#check-' + (i % 7) + ')');
+  const body = plain('Guide', links.join('\n') + '\n[unapproved](../../../archive/team/other.md)');
+  await f.write(scope.targets[0], generated('guide', body, undefined, { sources: [{ type: 'document', ref: reference }] }));
+  const evidence = '# Private marker\n' + Array.from({ length: 7 }, (_, i) =>
+    '\n## Check ' + i + '\n\n[More](../other.md)\n').join('');
+  const allowed = await f.write('../archive/team/history/Trial #1.md', evidence);
+  await f.write('../archive/team/other.md', plain('Do not open'));
+  const before = await snapshotTree(f.notes);
+  const opened = [], open = fs.open, list = fs.opendir;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file.startsWith(path.join(f.root, 'archive'))) opened.push(file);
+    return open(file, ...args);
+  });
+  t.mock.method(fs, 'opendir', async (dir, ...args) => {
+    assert.ok(dir.startsWith(f.notes), 'unexpected enumeration outside the notes folder');
+    return list(dir, ...args);
+  });
+  const current = await f.review(scope);
+  assert.equal(current.relations.outgoing.unresolved, 10);
+  assert.equal(current.coverage.archive, undefined);
+  assert.deepEqual(opened, []);
+  const checked = await f.review({ ...scope, archive });
+  assert.deepEqual(opened, [allowed]);
+  assert.deepEqual(checked.coverage.archive, { state: 'complete', inspected: 1, total: 1, unavailable: [], reasons: [] });
+  assert.deepEqual(checked.scenario, current.scenario);
+  assert.deepEqual(checked.selection, current.selection);
+  assert.equal(checked.relations.outgoing.archived, 9);
+  assert.equal(checked.relations.outgoing.sources, 1);
+  assert.equal(checked.relations.outgoing.unresolved, 1);
+  assert.equal(checked.notes[0].relations.details.filter(item => item.archiveIndex === 0).length, 9);
+  assert.doesNotMatch(JSON.stringify(checked), /Private marker|Trial|other\.md|archive\/team|Check 0/);
+  await assert.rejects(f.review({ ...scope, snapshot: checked.snapshot }), stale);
+  assert.equal((await f.review(scope)).snapshot, current.snapshot);
+  assert.deepEqual(opened, [allowed]);
+  assert.deepEqual(await snapshotTree(f.notes), before);
+});
+
+test('archive verification does not depend on outbound link and work ID sample sizes', async t => {
+  const f = await fixture(t);
+  await f.write('guides/team/guide.md', generated('guide', plain('Guide', '[See](' + reference + '#evidence)'),
+    undefined, { sources: [{ type: 'document', ref: reference }] }));
+  const ids = Array.from({ length: 1030 }, (_, i) => 'PR ' + i).join(' ');
+  await f.write('../archive/team/history/Trial #1.md', plain('Original', ids + '\n' + '[e](a.md) '.repeat(4100)));
+  const result = await f.review({ archive });
+  assert.equal(result.relations.outgoing.archived, 2);
+  assert.equal(result.relations.unresolvedReferences, 0);
+  assert.equal(result.coverage.archive.state, 'complete');
+});
+
+test('archive inputs are exact, bounded, inert and separate from all configured destinations and private storage', async t => {
+  const f = await fixture(t);
+  const { value, hash } = await readSettings(f.store);
+  const root = path.join(f.root, 'other');
+  await fs.mkdir(root);
+  const second = createProject({ id: 'other', root, destination: { kind: 'file', path: path.join(root, 'file.md') } });
+  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+  for (const input of [
+    null, {}, { ...archive, recursive: true }, { ...archive, targets: [] },
+    ...['notes', 'NOTES/old', 'private', 'private/sub', 'other', 'a/logs', 'a/.git', 'a/'.repeat(15) + 'b']
+      .map(folder => ({ ...archive, folder })),
+    ...[['nested/Logs/log.md'], ['folder/.Trash/old.md'], ['a.md', 'A.MD'], ['É.md', 'E\u0301.md'],
+      ['guide.png'], Array.from({ length: 129 }, (_, i) => i + '.md')].map(targets => ({ ...archive, targets })),
+    { ...archive, get targets() { assert.fail('accessor executed'); } },
+  ]) await assert.rejects(f.review({ archive: input }), invalid);
+  for (const folder of ['../old', '/old', 'old\\team', 'old//team', 'C:/secret'])
+    await assert.rejects(f.review({ archive: { ...archive, folder } }), { code: 'PATH_INVALID' });
+  await assert.rejects(f.review({ archive: { ...archive, targets: ['../a.md'] } }), { code: 'PATH_INVALID' });
+  const single = await fixture(t, true);
+  await assert.rejects(single.review({ archive }), invalid);
+});
+
+test('a configured destination alias cannot grant archive access to the same directory', async t => {
+  const f = await fixture(t);
+  const { value, hash } = await readSettings(f.store);
+  const alias = path.join(f.root, 'noteſ');
+  // Simulate the alternate existing spelling on case-sensitive volumes too.
+  const realpath = fs.realpath;
+  try { await fs.mkdir(alias); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+  let resolved = f.notes;
+  t.mock.method(fs, 'realpath', async (file, ...args) => file === alias ? resolved : realpath(file, ...args));
+  const root = path.join(f.root, 'second');
+  await fs.mkdir(root);
+  const second = createProject({ id: 'second', root, destination: { kind: 'directory', path: alias } });
+  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+  await assert.rejects(reviewLibrary(f.store, { projectId: 'second', archive: { folder: 'notes', targets: ['topic.md'] } },
+    { skillVersion }), invalid);
+  const evidence = await f.write('../archive/team/history/Trial #1.md', plain('Record'));
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === evidence) resolved = path.join(f.root, 'archive');
+    return open(file, ...args);
+  });
+  await assert.rejects(f.review({ archive }), stale);
+});
+
+test('archive coverage distinguishes missing evidence, unsafe paths, protected metadata and exhausted budgets', async t => {
+  const f = await fixture(t), base = path.join(f.root, 'archive');
+  const targets = ['good.md', 'missing.md', 'alias/other.md', 'hard.md', 'invalid.md', 'annual.md', 'GOOD.mdx.md'];
+  const scope = { archive: { folder: 'archive', targets } };
+  const guide = plain('Guide', targets.map(name => '[See](../archive/' + name + ')').join(' '));
+  await f.write('guide.md', guide);
+  await f.write('../archive/good.md', plain('Good'));
+  const other = await f.write('../secret/other.md', plain('Restricted'));
+  await fs.symlink(path.dirname(other), path.join(base, 'alias'), 'junction');
+  await fs.link(other, path.join(base, 'hard.md'));
+  await f.write('../archive/invalid.md', Buffer.from([0xff]));
+  await f.write('../archive/annual.md', createAnnualLog({ year: 2026, seriesId: 'series', timezone: 'UTC',
+    noteId: 'annual', createdAt: '2026-01-01T00:00:00Z', skillVersion }));
+  await f.write('../archive/good.mdx.md', plain('Different case'));
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    assert.doesNotMatch(file, /[/\\](?:alias|secret)[/\\]|[/\\](?:hard|GOOD\.mdx)\.md$/);
+    return open(file, ...args);
+  });
+  const checked = await f.review(scope);
+  assert.equal(checked.coverage.archive.state, 'partial');
+  assert.deepEqual(checked.coverage.archive.unavailable, [1, 2, 3, 4, 5, 6]);
+  assert.equal(checked.relations.outgoing.archived, 1);
+  const details = checked.notes[0].relations.details;
+  assert.equal(details.find(item => item.archiveIndex === 1).reason, 'missing-target');
+  assert.equal(details.find(item => item.archiveIndex === 2).reason, 'unavailable');
+  const capped = await f.review(scope, { notes: 1 });
+  assert.deepEqual(capped.coverage.archive.reasons, ['note-limit']);
+  assert.equal(capped.relations.outgoing.archived, 0);
+  assert.equal(capped.relations.outgoing.unchecked, targets.length);
+  assert.equal(capped.relations.outgoing.unresolved, 0);
+  assert.ok(capped.notes[0].suggestion.reasons.includes('unchecked-archive'));
+  const bytes = await f.review(scope, { bytes: Buffer.byteLength(guide) });
+  assert.ok(bytes.coverage.archive.reasons.includes('byte-limit'));
+  assert.equal(bytes.coverage.archive.inspected, 0);
+});
+
+test('archive snapshot and cursor detect same-byte replacements, missing targets appearing and scope changes', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 44; i++) await f.write(i + '.md', plain('g'.repeat(490)));
+  const file = await f.write('../archive/team/history/Trial #1.md', plain('First'));
+  const first = await f.review({ archive });
+  assert.ok(first.next);
+  const next = () => f.review({ archive, cursor: first.next });
+  assert.equal((await next()).snapshot, first.snapshot);
+  await assert.rejects(f.review({ cursor: first.next, archive: { ...archive, folder: 'elsewhere' } }), stale);
+  const replacement = await f.write('../replacement.md', plain('First'));
+  await fs.rename(replacement, file);
+  await assert.rejects(next(), stale);
+  await fs.rename(path.dirname(file), path.dirname(file) + '-old');
+  const missing = await f.review({ archive });
+  assert.deepEqual(missing.coverage.archive.reasons, ['missing']);
+  await f.write('../archive/team/history/Trial #1.md', plain('First'));
+  await assert.rejects(f.review({ archive, snapshot: missing.snapshot }), stale);
+});
+
+test('review withholds a missing result if the archive target appears during the same scan', async t => {
+  const f = await fixture(t);
+  await f.write('guide.md', plain('Guide', '[See](../archive/first.md)'));
+  const last = await f.write('../archive/last.md', plain('Last'));
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === last) await f.write('../archive/first.md', plain('First'));
+    return open(file, ...args);
+  });
+  await assert.rejects(f.review({ archive: { folder: 'archive', targets: ['first.md', 'last.md'] } }), stale);
 });
 
 test('review separates descriptive citations from local evidence without raising a false review warning', async t => {
@@ -252,6 +422,8 @@ test('one file has no implicit sibling scope and the review contract accepts no 
 
 test('both MCP hosts expose the same read-only review without chat or processing capabilities', async t => {
   const f = await library(t);
+  await f.write('../archive/team/history/Trial #1.md', plain('Archived'));
+  await f.write('guides/team/guide.md', plain('Guide', '[See](' + reference + ')'));
   const expected = await f.review({ logs: true });
   for (const client of ['codex', 'claude']) {
     const tools = createDirectNoteTools({ store: f.store, client, skillVersion });
@@ -269,6 +441,8 @@ test('both MCP hosts expose the same read-only review without chat or processing
     assert.deepEqual(result.structuredContent, expected);
     const refusal = await call(3, { process: true });
     assert.equal(refusal.isError, true); assert.equal(JSON.parse(refusal.content[0].text).error, 'LIBRARY_REVIEW_ARGUMENT');
+    const checked = await call(4, { archive });
+    assert.equal(checked.structuredContent.relations.outgoing.archived, 1);
     const absent = createDirectNoteTools({ store: null, client, skillVersion });
     assert.equal((await absent.call(name, { projectId: 'demo' })).state, 'unconfigured');
   }
