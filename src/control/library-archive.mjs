@@ -74,7 +74,8 @@ export async function inspectArchive(project, scope, store, settings, budget) {
       } catch (error) {
         // An inaccessible project cannot authorize a read through an alias.
         // Keep checking the remaining destinations for definite overlaps.
-        if (!denied.has(error.code) && !drift.has(error.code) && !error.syscall) throw error;
+        if (error.code !== 'FILESYSTEM_IDENTITY_UNVERIFIED' && !denied.has(error.code) &&
+            !drift.has(error.code) && !error.syscall) throw error;
         reason = 'other-destination-unverified';
       }
     }

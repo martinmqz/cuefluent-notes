@@ -80,12 +80,12 @@ test('review includes healthy and mixed notes, separates protected logs, and mak
 const archive = { folder: 'archive/team', targets: ['history/Trial #1.md'] };
 const reference = '../../../archive/team/history/Trial%20%231.md';
 
-async function addDestination(f, destination) {
+async function addDestination(f, destination, id = 'second') {
   const { value, hash } = await readSettings(f.store);
-  const root = path.join(f.root, 'second');
+  const root = path.join(f.root, id);
   await fs.mkdir(root);
-  const second = createProject({ id: 'second', root, destination: { kind: 'directory', path: destination } });
-  await updateSettings(f.store, { ...value, projects: [...value.projects, second] }, { expectedHash: hash });
+  const project = createProject({ id, root, destination: { kind: 'directory', path: destination } });
+  await updateSettings(f.store, { ...value, projects: [...value.projects, project] }, { expectedHash: hash });
 }
 
 test('archive gaps affect referring notes without changing incoming coverage or unrelated suggestions', async t => {
@@ -105,7 +105,7 @@ test('archive gaps affect referring notes without changing incoming coverage or 
   assert.equal((await f.review({ archive, logs: false })).uncheckedDependencies, true);
 });
 
-for (const cause of ['junction', 'denied']) {
+for (const cause of ['junction', 'EACCES', 'FILESYSTEM_IDENTITY_UNVERIFIED']) {
   test('an uncheckable destination in another project limits only archive coverage (' + cause + ')', async t => {
     const f = await fixture(t);
     await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));
@@ -117,7 +117,7 @@ for (const cause of ['junction', 'denied']) {
     } else {
       const lstat = fs.lstat;
       t.mock.method(fs, 'lstat', async (file, ...args) => {
-        if (file === other) throw Object.assign(new Error('restricted'), { code: 'EACCES' });
+        if (file === other) throw Object.assign(new Error('restricted'), { code: cause });
         return lstat(file, ...args);
       });
     }
@@ -135,6 +135,23 @@ for (const cause of ['junction', 'denied']) {
     assert.doesNotMatch(JSON.stringify(result), /other-notes|restricted/);
   });
 }
+
+test('an unverified volume cannot mask an overlapping destination or weaken archive identity checks', async t => {
+  const f = await fixture(t);
+  const other = path.join(f.root, 'other-notes');
+  await addDestination(f, other);
+  await addDestination(f, path.join(f.root, 'archive'), 'third');
+  const lstat = fs.lstat;
+  let unavailable = other;
+  t.mock.method(fs, 'lstat', async (file, ...args) => {
+    if (file === unavailable) throw Object.assign(new Error('restricted'), { code: 'FILESYSTEM_IDENTITY_UNVERIFIED' });
+    return lstat(file, ...args);
+  });
+  await assert.rejects(f.review({ archive }), invalid);
+  unavailable = await f.write('../evidence/old.md', plain('Original'));
+  await assert.rejects(f.review({ archive: { folder: 'evidence', targets: ['old.md'] } }),
+    { code: 'FILESYSTEM_IDENTITY_UNVERIFIED' });
+});
 
 test('a missing drive root for another destination leaves the lexical boundary in force', async t => {
   const f = await fixture(t);

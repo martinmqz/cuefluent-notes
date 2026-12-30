@@ -293,7 +293,8 @@ source index to locate the citation. Review details are sampled.
   the plugin could not verify that another project's destination is
   separate from the archive. It skips archive reads and returns the
   ordinary review. Check the configured destinations for inaccessible
-  folders or symbolic links. Restart the review after restoring access.
+  folders, symbolic links or volumes whose identity cannot be verified.
+  Restart the review after restoring access.
 - Archive checks run on the selected notes and proposed summary only.
   They never follow references inside archived files. A verified link
   establishes a destination. Read the passage separately with permission
