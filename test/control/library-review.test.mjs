@@ -88,6 +88,121 @@ async function addDestination(f, destination, id = 'second') {
   await updateSettings(f.store, { ...value, projects: [...value.projects, project] }, { expectedHash: hash });
 }
 
+test('a selected archive candidate reports legacy citations separately from proven dependencies', async t => {
+  const f = await fixture(t);
+  const target = 'meetings/design.md';
+  await f.write(target, plain('Design', 'Approved design details.'));
+  // Eight working links and eight working sources coexist with four
+  // obsolete sources, one bare filename and three old root-relative paths.
+  for (let i = 0; i < 8; i++) {
+    const sources = [{ type: 'document', ref: '../meetings/design.md' }];
+    if (i < 4) sources.push({ type: 'document', ref: i === 0 ? 'design.md' : 'meetings/design.md', locator: 'Private locator' });
+    await f.write(`topics/private-${i}.md`, generated(`private-${i}`,
+      plain('Private title', '[Decision](../meetings/design.md#evidence)'), undefined, { sources }));
+  }
+  await f.write('logs/private.md', plain('Private log', '[Old](old/design.md)'));
+
+  const scope = { targets: [target] };
+  const narrow = await f.review(scope);
+  assert.equal(narrow.notes[0].relations.possibleIncoming.occurrences, 0);
+  assert.equal(narrow.relations.possibleIncoming.logs, null);
+  const ordinary = await f.review({ ...scope, dependencies: true });
+  assert.deepEqual(ordinary.relations.possibleIncoming, { occurrences: 4, sources: 4, logs: null, ambiguous: 0 });
+  assert.equal(ordinary.relations.incoming.occurrences, 16);
+  const explicit = await f.review({ targets: [target, 'topics/design.md'], dependencies: true });
+  assert.deepEqual(explicit.skipped, { missing: 1 });
+  assert.deepEqual(explicit.relations.possibleIncoming, ordinary.relations.possibleIncoming);
+  const full = { ...scope, dependencies: true, logs: true };
+  const before = await snapshotTree(f.root);
+  const review = await f.review(full);
+  const model = await f.review({ ...full, snapshot: review.snapshot, decisions: [{ target, action: 'archive-candidate' }] });
+  for (const page of [review, model]) {
+    const [note] = page.notes;
+    assert.deepEqual(note.relations.possibleIncoming, { occurrences: 5, sources: 4, logs: 1, ambiguous: 0 });
+    assert.deepEqual(page.relations.possibleIncoming, note.relations.possibleIncoming);
+    assert.equal(note.relations.incoming.occurrences, 16);
+    assert.equal(note.relations.incoming.sources, 8);
+    assert.equal(note.relations.incoming.unresolved, 0);
+    assert.equal(page.relations.unresolvedReferences, 5);
+    assert.equal(page.relations.logReferences, 0);
+    assert.equal(page.relations.logUnresolved, 1);
+    assert.ok(note.suggestion.reasons.includes('possible-reference'));
+    assert.deepEqual(note.relations.details, []);
+    assert.doesNotMatch(JSON.stringify(page), /private|old\/design|possible-incoming|sourceIndex/i);
+  }
+  assert.equal(model.relations.affectedReferences, 16);
+  assert.deepEqual(await snapshotTree(f.root), before);
+});
+
+test('a log header outside logs/ preserves both verified and possible citations without making the log a candidate', async t => {
+  const f = await fixture(t);
+  const log = createAnnualLog({ year: 2026, seriesId: 'series', timezone: 'UTC',
+    noteId: 'annual', createdAt: '2026-01-01T00:00:00Z', skillVersion });
+  await f.write('journal.md', log + '\n[Old](old/design.md) [Current](meetings/design.md)\n');
+  await f.write('meetings/design.md', plain('Design', 'Decision details.'));
+  const page = await f.review();
+  assert.equal(page.coverage.dependencies.state, 'complete');
+  assert.equal(page.coverage.logs.state, 'out-of-scope');
+  const journal = page.notes.find(note => note.target === 'journal.md');
+  assert.deepEqual(journal.suggestion, { action: 'keep', reasons: ['protected-log'] });
+  const candidate = page.notes.find(note => note.target === 'meetings/design.md');
+  assert.equal(candidate.relations.incoming.occurrences, 1);
+  assert.deepEqual(candidate.relations.possibleIncoming, { occurrences: 1, sources: 0, logs: null, ambiguous: 0 });
+  assert.ok(candidate.suggestion.reasons.includes('possible-reference'));
+  assert.equal(candidate.relations.details.some(item => item.kind === 'possible-incoming'), false);
+  const narrow = await f.review({ targets: ['meetings/design.md'], dependencies: true });
+  assert.deepEqual(narrow.relations.possibleIncoming, candidate.relations.possibleIncoming);
+  assert.doesNotMatch(JSON.stringify(narrow), /journal\.md/);
+});
+
+test('a stale path into logs/ suggests a namesake only after complete protected coverage', async t => {
+  const f = await fixture(t);
+  await f.write('meetings/design.md', plain('Design', 'Decision details.'));
+  await f.write('index.md', generated('index', plain('Index', '[Old](logs/design.md)'), undefined,
+    { sources: [{ type: 'document', ref: 'logs/design.md' }] }));
+  await f.write('logs/2025.md', plain('Earlier', 'Log details.'));
+  await f.write('logs/2026.md', plain('Later', 'More history.'));
+
+  const closed = await f.review();
+  assert.equal(closed.coverage.logs.state, 'out-of-scope');
+  assert.equal(closed.relations.possibleIncoming.occurrences, 0);
+  const partial = await f.review({ logs: true }, { notes: 3 });
+  assert.equal(partial.coverage.logs.state, 'partial');
+  assert.equal(partial.relations.possibleIncoming.occurrences, 0);
+  const full = await f.review({ logs: true });
+  assert.equal(full.uncheckedDependencies, false);
+  const candidate = full.notes.find(note => note.target === 'meetings/design.md');
+  assert.deepEqual(candidate.relations.possibleIncoming, { occurrences: 2, sources: 1, logs: 0, ambiguous: 0 });
+  assert.equal(candidate.relations.incoming.occurrences, 0);
+  assert.equal(candidate.suggestion.action, 'review');
+  assert.equal(full.relations.unresolvedReferences, 2);
+  assert.doesNotMatch(JSON.stringify(full), /logs\//);
+
+  await f.write('logs/design.md', plain('Archived decision', 'Still present.'));
+  const exact = await f.review({ logs: true });
+  assert.equal(exact.coverage.logs.state, 'complete');
+  assert.equal(exact.relations.possibleIncoming.occurrences, 0);
+  assert.equal(exact.relations.outgoing.resolved, 2);
+});
+
+test('a filename lead sends a repeated note to review and identifies only selected citing notes', async t => {
+  const f = await fixture(t);
+  await f.write('a.md', plain('Repeated'));
+  await f.write('history/b.md', plain('Repeated'));
+  await f.write('topics/source.md', generated('new', plain('Summary'), undefined, {
+    sources: [{ type: 'document', ref: 'b.md', locator: 'Sensitive locator' }],
+  }));
+  const page = await f.review();
+  const row = page.notes.find(note => note.target === 'history/b.md');
+  assert.equal(row.suggestion.action, 'review');
+  assert.ok(row.suggestion.reasons.includes('possible-reference'));
+  assert.equal(row.relations.incoming.occurrences, 0);
+  assert.equal(row.relations.possibleIncoming.sources, 1);
+  assert.deepEqual(row.relations.details.find(item => item.kind === 'possible-incoming'),
+    { kind: 'possible-incoming', reason: 'basename', target: 'topics/source.md', reference: 'source', sourceIndex: 0 });
+  assert.doesNotMatch(JSON.stringify(page), /Sensitive locator/);
+});
+
 test('archive gaps affect referring notes without changing incoming coverage or unrelated suggestions', async t => {
   const f = await fixture(t);
   await f.write('guides/team/guide.md', plain('Guide', '[old](' + reference + ')'));

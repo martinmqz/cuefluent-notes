@@ -2,9 +2,11 @@ import { NOTE_PROFILE } from './profile.mjs';
 import { librarySectionForFragment, resolveLibraryReference } from './library-analysis.mjs';
 
 const incoming = () => ({ occurrences: 0, retained: 0, internal: 0, departing: 0, logs: 0, sources: 0, unresolved: 0 });
+const possibleIncoming = () => ({ occurrences: 0, sources: 0, logs: 0, ambiguous: 0 });
 const outgoing = archive => ({ resolved: 0, attachments: 0, sources: 0, unresolved: 0, hints: 0, ambiguous: 0, external: 0,
   ...(archive ? { archived: 0, unchecked: 0 } : {}) });
-const counts = archive => ({ incoming: incoming(), outgoing: outgoing(archive), duplicateIds: 0, sharedIds: 0, sharedAliases: 0, repeatedSections: 0, sharedAttachments: 0 });
+const counts = archive => ({ incoming: incoming(), possibleIncoming: possibleIncoming(), outgoing: outgoing(archive),
+  duplicateIds: 0, sharedIds: 0, sharedAliases: 0, repeatedSections: 0, sharedAttachments: 0 });
 const basename = name => name.slice(name.lastIndexOf('/') + 1).normalize('NFC').toLowerCase();
 const readable = file => file?.analysis && file.analysis.health.status !== 'unreadable';
 // An inspected but invalid file still has an inventory row. Its spelling
@@ -13,7 +15,8 @@ const valid = file => readable(file) && ['absent', 'supported'].includes(file.an
   && !file.analysis.gaps.includes('note-invalid');
 const location = reference => reference.sourceIndex !== undefined ? { sourceIndex: reference.sourceIndex }
   : reference.line !== undefined ? { line: reference.line } : {};
-const priorities = new Map([['repeated-section', 0], ['unresolved', 1], ['unchecked', 1], ['incoming', 3], ['outgoing', 3]]);
+const priorities = new Map([['repeated-section', 0], ['unresolved', 1], ['unchecked', 1],
+  ['possible-incoming', 3], ['incoming', 4], ['outgoing', 4]]);
 const priority = item => priorities.get(item.kind) ?? 2;
 
 // Samples locate evidence, never replay a raw reference. Keep the most useful
@@ -33,6 +36,21 @@ function group(index, key, item) {
   const values = index.get(key);
   if (values) values.push(item);
   else index.set(key, [item]);
+}
+
+// Aggregate once per filename. A missing path can suggest several notes but
+// must never create an edge, multiply the report total or expand into pairs.
+function possibleReference(bucket, totals, file, reference, disclose) {
+  const ambiguous = bucket.matches > 1;
+  for (const count of [bucket.possibleIncoming, totals.possibleIncoming]) {
+    count.occurrences++;
+    if (reference.kind === 'source') count.sources++;
+    if (file.kind === 'log') count.logs++;
+    if (ambiguous) count.ambiguous++;
+  }
+  if (disclose) detail(bucket, { kind: 'possible-incoming', reason: ambiguous ? 'ambiguous' : 'basename',
+    target: file.name, reference: reference.kind,
+    ...(reference.sourceIndex !== undefined ? { sourceIndex: reference.sourceIndex } : { relatedLine: reference.line }) });
 }
 
 // Find one visible counterpart per occurrence without enumerating all pairs.
@@ -63,22 +81,37 @@ function collisions(visible, totals, index, field, kind) {
 /** Cross-note facts for one authorized scan. Inputs outside the selection may
  * establish incoming dependencies, but never contribute paths, lines, titles
  * or text to the returned rows. No resolver opens files or follows a URL. */
-export function buildLibraryGraph(files, leaving = new Set(), archive) {
+export function buildLibraryGraph(files, leaving = new Set(), archive, logCoverage = 'out-of-scope') {
   const byName = new Map(), visible = new Map(), targets = new Map(), basenames = new Map();
   const totals = { ...counts(archive), affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
     logReferences: 0, logUnresolved: 0, unresolvedReferences: 0 };
+  // The report marks every coverage area partial on graph overflow. Size
+  // the bounded passes up front so early links get the same coverage.
+  let graphNodes = 0;
   for (const file of files) {
+    if (readable(file)) graphNodes += file.analysis.references.length;
     if (file.kind === 'note' && file.selected && readable(file)) byName.set(file.name, { ...counts(archive), details: [], omitted: 0 });
-    if (file.kind !== 'attachment' && !valid(file)) continue;
+    if (file.kind !== 'attachment' && !valid(file)) {
+      // Preserve invalid or unreadable paths. An explicitly requested
+      // missing path has only a scan placeholder and can still be stale.
+      if (file.status !== 'missing') targets.set(file.name, null);
+      continue;
+    }
     targets.set(file.name, file);
     if (file.kind === 'note') {
+      graphNodes += file.analysis.sections.length + file.analysis.health.aliases.length + file.analysis.ids.length;
       if (file.selected) visible.set(file.name, byName.get(file.name));
+      if (file.analysis.log) continue;
       const key = basename(file.name);
-      basenames.set(key, (basenames.get(key) ?? 0) + 1);
+      if (!basenames.has(key)) basenames.set(key, { matches: 0, rows: [], possibleIncoming: possibleIncoming(), details: [], omitted: 0 });
+      const bucket = basenames.get(key);
+      bucket.matches++;
+      if (file.selected) bucket.rows.push(byName.get(file.name));
     }
   }
 
   const attachments = new Map(), assetIndexes = new Map(), sections = new Map(), aliases = new Map(), identities = new Map(), ids = new Map();
+  const logsComplete = logCoverage === 'complete' && graphNodes <= NOTE_PROFILE.corpusNodes;
   let remaining = NOTE_PROFILE.corpusNodes;
   for (const file of files) {
     if (!readable(file)) continue;
@@ -121,8 +154,14 @@ export function buildLibraryGraph(files, leaving = new Set(), archive) {
       const note = resolved.kind === 'note' && readable(target);
       const section = note && resolved.fragment ? librarySectionForFragment(target.analysis, resolved.fragment) : null;
       if ((!attachment && !note) || (resolved.fragment && !section)) {
-        const matches = resolved.target ? basenames.get(basename(resolved.target)) : 0;
+        // Only a complete protected inventory can establish that a path
+        // inside logs/ is missing. The citing file's header cannot do that.
+        const bucket = resolved.kind === 'note' && !targets.has(resolved.target) && (logsComplete || !/^logs\//i.test(resolved.target))
+          ? basenames.get(basename(resolved.target)) : null;
+        const matches = bucket?.matches ?? 0;
         const reason = reference.kind === 'hint' ? 'hint' : note || attachment ? 'fragment' : matches > 1 ? 'ambiguous' : matches ? 'basename' : 'unverified';
+        if (bucket?.rows.length)
+          possibleReference(bucket, totals, file, reference, visible.has(name) && !analysis.log);
         totals.unresolvedReferences++;
         if (log) totals.logUnresolved++;
         if (destination) destination.incoming.unresolved++;
@@ -176,6 +215,14 @@ export function buildLibraryGraph(files, leaving = new Set(), archive) {
       if (seen.has(key)) continue;
       seen.add(key);
       group(ids, key, { name, position: { id } });
+    }
+  }
+  for (const bucket of basenames.values()) {
+    if (!bucket.possibleIncoming.occurrences) continue;
+    for (const row of bucket.rows) {
+      row.possibleIncoming = { ...bucket.possibleIncoming };
+      for (const item of bucket.details) detail(row, item);
+      row.omitted += bucket.omitted;
     }
   }
   collisions(visible, totals, identities, 'duplicateIds', 'duplicate-id');
