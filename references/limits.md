@@ -215,7 +215,9 @@ and JSON escaping. Queued processing has separate budgets: 8 KiB read ranges,
 64 KiB of cumulative tool responses and 128 KiB of cumulative draft submissions. A queued
 full-content replacement requires reading the whole original; exact edits can
 preserve unread content without resubmitting it. A submission accepts up to 128
-sources with locators of at most 120 UTF-16 code units. The writer can store
+sources. Aim for 120 UTF-16 code units per locator. New or edited locators
+allow up to 512. A [path-only repair](notes.md#repairing-metadata) can keep
+an existing supported locator of up to 2,048 units unchanged. The writer can store
 more across updates using [source pages](notes.md#source-metadata). The whole
 header still has to fit 64 KiB, 4,096 nodes and depth 8, with at most 128
 entries per collection. The number of citations that fit depends on their
@@ -296,7 +298,7 @@ and direct edits only.
   in the comparison. Ordinary writer limits apply to edits and additions.
 - Include up to 256 questions and 256 evidence mappings. In UTF-16 code
   units, queries allow 512, headings and facts 1,024, claims 2,048 and
-  evidence locators 120. Section numbers start at one.
+  evidence locators 512. Section numbers start at one.
 - Term and reference comparisons each allow 250,000 entries and 32 MiB
   of expanded UTF-8 text. Each detail list is limited to 8 MiB of JSON.
   If `terms.partial` or `references.partial` is true, report the

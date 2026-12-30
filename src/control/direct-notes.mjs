@@ -5,7 +5,7 @@ import { CHECK_CURSOR_PATTERN, REPAIR_CURSOR_PATTERN } from '../core/entry-contr
 import { hashBytes } from '../storage/files.mjs';
 import { readSettings } from '../storage/store.mjs';
 import { openNoteWorkspace, NOTE_WORKSPACE_TOOLS, WORKSPACE_LIMITS } from '../processing/workspace.mjs';
-import { NOTE_PROFILE, REPAIR_FIELDS, REPAIR_OPERATIONS, REPAIR_LIMITS, decodeNote, validateDocumentSources, serializeSources } from '../notes/index.mjs';
+import { NOTE_PROFILE, REPAIR_FIELDS, REPAIR_OPERATIONS, REPAIR_LIMITS, SOURCE_LOCATOR_LENGTH, decodeNote, validateDocumentSources, serializeSources } from '../notes/index.mjs';
 import { fields, freezeData, CONTROL_LIMITS } from '../client/control-server.mjs';
 import { readPendingSetup } from './setup.mjs';
 import { checkNotes } from './doctor.mjs';
@@ -43,7 +43,7 @@ const repairs = { type: 'array', minItems: 1, maxItems: REPAIR_BATCH.targets,
       op: { type: 'string', enum: Object.keys(REPAIR_OPERATIONS) },
       fields: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: [...REPAIR_FIELDS] }, description: 'For remove-fields: each header field to remove.' },
       sources: { type: 'array', minItems: 1, maxItems: REPAIR_LIMITS.sources, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: REPAIR_LIMITS.sources - 1 }, description: 'For remove-sources and replace-sources: indexes into the note\'s sources.' },
-      with: { description: 'For replace-sources: one document source as a new note may be given it (type document, ref, optional locator and version). For replace-alias: the new alias, one line without commas or markup.' },
+      with: { description: `For replace-sources, supply one document source (type document, ref, optional locator and version). A locator over ${SOURCE_LOCATOR_LENGTH} UTF-16 units requires one selected document with that exact locator and version. Only ref can change. For replace-alias, supply the new alias on one line without commas or markup.` },
       line: { type: 'integer', minimum: 1, description: 'For replace-alias and remove-alias: the line of the section\'s H2 heading.' },
       alias: { type: 'string', minLength: 1, maxLength: REPAIR_LIMITS.selectorLength, description: 'For replace-alias and remove-alias: the alias as the check reported it.' } } } } } } };
 const definition = (name, description, inputSchema, readOnlyHint = false) => ({ name, description, inputSchema,

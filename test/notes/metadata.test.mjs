@@ -76,6 +76,7 @@ test('stored sources that differ only by an embedded hash stay valid and distinc
 
 test('a submitted locator is limited in UTF-16 code units and is refused whole at any length, never shortened', () => {
   const source = { type: 'document', ref: 'Synthetic transcript' }, limit = SOURCE_LOCATOR_LENGTH;
+  assert.equal(limit, 512);
   for (const locator of ['x'.repeat(limit), '😀'.repeat(limit / 2), `${'x'.repeat(limit - 2)}😀`]) {
     assert.equal(validateDocumentSources([{ ...source, locator }])[0].locator, locator);
   }
@@ -85,6 +86,10 @@ test('a submitted locator is limited in UTF-16 code units and is refused whole a
   }
   const original = createGeneratedNote(body, options);
   assert.throws(() => preserveMetadata(original, body, { sources: [{ ...source, locator: 'x'.repeat(limit + 1) }] }), { code: 'NOTE_SOURCE_LOCATOR' });
+  const full = Array.from({ length: NOTE_PROFILE.metadataItems }, (_, i) =>
+    ({ ...source, ref: `Document ${i}`, locator: 'x'.repeat(limit) }));
+  assert.equal(validateDocumentSources(full).length, full.length);
+  assert.throws(() => preserveMetadata(original, body, { sources: full }), { code: 'NOTE_SOURCE_LIMIT' });
   const stored = createGeneratedNote(body, { ...options, metadata: { sources: [{ ...source, locator: 'x'.repeat(900) }] } });
   const appended = inspectMetadata(preserveMetadata(stored, body, { sources: [{ ...source, locator: '00:48' }] }).bytes);
   assert.equal(appended.status, 'supported');

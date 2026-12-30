@@ -10,7 +10,7 @@ import { createDirectNoteTools, DIRECT_NOTE_BYTES } from '../../src/control/dire
 import { reviewLibrary } from '../../src/control/library-review.mjs';
 import { REVIEW_PAGE_BYTES } from '../../src/control/review.mjs';
 import { createProject } from '../../src/core/settings.mjs';
-import { createGeneratedNote } from '../../src/notes/index.mjs';
+import { SOURCE_LOCATOR_LENGTH, createGeneratedNote } from '../../src/notes/index.mjs';
 import { hashBytes } from '../../src/storage/files.mjs';
 import { initializeStore, readSettings, updateSettings } from '../../src/storage/store.mjs';
 
@@ -112,6 +112,20 @@ for (const saving of ['auto', 'review']) {
     assert.deepEqual(await tree(f.root), before);
   });
 }
+
+test('evidence and proposed sources accept the same full locator and reject one extra UTF-16 unit', async t => {
+  const f = await fixture(t), input = await f.request();
+  const locator = '📍'.repeat(SOURCE_LOCATOR_LENGTH / 2);
+  input.evidence[0].locator = locator;
+  input.candidate.sources[0] = { ...source, locator };
+  const { parts } = await collect(f.preview, input);
+  assert.equal(parts.additions[0].locator, locator);
+  assert.equal(parts.evidence[0].locator, locator);
+  await assert.rejects(f.preview({ ...input, evidence: [{ ...input.evidence[0], locator: locator + 'x' }] }),
+    { code: 'LIBRARY_REVIEW_ARGUMENT' });
+  await assert.rejects(f.preview({ ...input, candidate: { ...input.candidate, sources: [{ ...source, locator: locator + 'x' }] } }),
+    { code: 'NOTE_SOURCE_LOCATOR' });
+});
 
 test('completion requires coverage and a checked map, and a missing required section blocks the plan', async t => {
   const f = await fixture(t);

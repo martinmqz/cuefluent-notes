@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CONTROL_LIMITS, fields } from '../client/control-server.mjs';
 import { fail } from '../core/errors.mjs';
 import { hashBytes } from '../storage/files.mjs';
-import { inspectMetadata, NOTE_PROFILE, reviewNoteContent, validateDocumentSources } from '../notes/index.mjs';
+import { inspectMetadata, NOTE_PROFILE, SOURCE_LOCATOR_LENGTH, reviewNoteContent, validateDocumentSources } from '../notes/index.mjs';
 import { analyzeLibraryNote } from '../notes/library-analysis.mjs';
 import { inspectLibraryScenario } from '../notes/library-report.mjs';
 import { compareTerms } from '../notes/consolidation-terms.mjs';
@@ -34,7 +34,7 @@ export function consolidationSchema(candidate) {
       expected: object({ target, section: position, heading }), fact: string(1024),
     }, ['query', 'priority']) },
     evidence: { type: 'array', maxItems: MAX_EVIDENCE, items: object({
-      section: position, target, originalSection: position, heading, claim: string(2048), required: { type: 'boolean' }, locator: string(120),
+      section: position, target, originalSection: position, heading, claim: string(2048), required: { type: 'boolean' }, locator: string(SOURCE_LOCATOR_LENGTH),
     }, ['section', 'target', 'originalSection', 'heading', 'claim', 'required']) },
     cursor: { type: 'string', maxLength: CURSOR_LENGTH, pattern: CURSOR },
   }, ['projectId', 'snapshot', 'decisions', 'candidate']);
@@ -73,7 +73,7 @@ function evidenceItem(value) {
   if (typeof row.required !== 'boolean') invalid();
   return { section: ordinal(row.section), target: relative(row.target), originalSection: ordinal(row.originalSection),
     heading: line(row.heading, 1024), claim: line(row.claim, 2048), required: row.required,
-    ...('locator' in row ? { locator: line(row.locator, 120) } : {}) };
+    ...('locator' in row ? { locator: line(row.locator, SOURCE_LOCATOR_LENGTH) } : {}) };
 }
 function candidateFor(value) {
   const row = fields(value, ['target', 'content', 'summary'], ['expectedHash', 'sources'], invalid);

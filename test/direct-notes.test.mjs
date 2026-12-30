@@ -83,7 +83,8 @@ test('direct review creates one preview from supplied context without enrollment
 });
 
 test('direct document sources are hidden from previews, saved exactly, and bound to pending and completed retries', async t => {
-  const f = await fixture(t), sources = [{ type: 'document', ref: 'Synthetic meeting', locator: '00:48–04:58' }];
+  const locator = '00:48–04:58 '.padEnd(SOURCE_LOCATOR_LENGTH - 2, 'a') + '📍';
+  const f = await fixture(t), sources = [{ type: 'document', ref: 'Synthetic meeting', locator }];
   const preview = await f.create({ sources });
   assert.equal(preview.drafts[0].content, content);
   const { run } = await inspectAttempt(f.store, 'demo');
@@ -92,7 +93,7 @@ test('direct document sources are hidden from previews, saved exactly, and bound
   assert.equal(preview.drafts[0].hash, hashBytes(bytes));
   assert.deepEqual(await f.create({ sources }), preview);
   assert.deepEqual(await f.create({ sources: [{ locator: sources[0].locator, ref: sources[0].ref, type: 'document' }] }), preview);
-  const changed = [{ ...sources[0], locator: '05:23–07:35' }];
+  const changed = [{ ...sources[0], locator: locator.slice(0, -2) + '📌' }];
   await assert.rejects(f.create({ sources: changed }), { code: 'DIRECT_NOTE_REQUEST_CHANGED' });
   await assert.rejects(f.create(), { code: 'DIRECT_NOTE_REQUEST_CHANGED' });
   const saved = await f.call('save');

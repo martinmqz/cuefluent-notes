@@ -9,7 +9,7 @@ import { createRun, isRepairRun, runKind, validateRun } from '../../src/core/run
 import { REPAIR_CURSOR_PATTERN } from '../../src/core/entry-contract.mjs';
 import { initializeStore, readSettings, updateSettings, withProject } from '../../src/storage/store.mjs';
 import { hashBytes, readJSON, writeJSON } from '../../src/storage/files.mjs';
-import { NOTE_PROFILE, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, preserveMetadata, serializeRepair } from '../../src/notes/index.mjs';
+import { NOTE_PROFILE, SOURCE_LOCATOR_LENGTH, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, preserveMetadata, serializeRepair } from '../../src/notes/index.mjs';
 import { createDirectNoteTools } from '../../src/control/direct-notes.mjs';
 import { previewRepair, repairNotes, REPAIR_BATCH } from '../../src/control/repair.mjs';
 import { REVIEW_PAGE_BYTES } from '../../src/control/review.mjs';
@@ -209,6 +209,61 @@ test('review mode retains the batch for Save, Discard or Keep pending, and shows
   assert.equal(saved.state, 'saved'); assert.deepEqual(saved.result.paths, [f.file('a'), f.file('b')]);
   for (const name of ['a', 'b']) assert.deepEqual(await f.read(name), constructRepair(f.originals.get(name), mechanical).bytes);
   assert.deepEqual(await f.read('c'), f.originals.get('c')); assert.equal(await fs.stat(path.join(f.notes, 'logs')).then(() => true, () => false), false);
+});
+
+test('a reviewed path-only repair preserves a maximum-length stored locator and rejects a stale proposal', async t => {
+  const f = await fixture(t, { saving: 'review', notes: [] });
+  const kept = { type: 'document', ref: 'guide.md' };
+  const locator = 'Section '.padEnd(NOTE_PROFILE.metadataString - 2, 'é') + '📌';
+  const source = { type: 'document', ref: 'meetings/design.md', locator, version: 'v1' };
+  const replacement = { ...source, ref: '../archive/meetings/design.md' };
+  const repairs = [{ target: 'summary.md', operations: [{ op: 'replace-sources', sources: [1], with: replacement }] }];
+  await fs.writeFile(f.file('summary'), note('summary', { sources: [kept, source] }));
+  const stale = await f.preview(repairs);
+  assert.equal(stale.targets[0].state, 'change');
+  await fs.appendFile(f.file('summary'), '\nManual edit.\n');
+  const original = await f.read('summary'), before = await tree(f.notes);
+  await code('REPAIR_PROPOSAL_CHANGED', () => f.repair(repairs, stale.proposal));
+  await untouched(f);
+
+  const preview = await f.preview(repairs), [change] = preview.targets;
+  assert.notEqual(preview.proposal, stale.proposal);
+  assert.equal(change.expectedHash, hashBytes(original));
+  assert.deepEqual(JSON.parse(change.changes).sources, {
+    removed: [{ index: 1, source }], added: [{ index: 1, source: replacement }],
+  });
+  const review = await f.repair(repairs, preview.proposal);
+  assert.equal(review.state, 'review');
+  assert.equal(review.drafts[0].changes, change.changes);
+  assert.deepEqual(await tree(f.notes), before);
+  const result = await f.call('cuefluent_save_note', { runId: review.runId, revision: review.revision });
+  assert.equal(result.state, 'saved');
+  const saved = await f.read('summary');
+  assert.equal(hashBytes(saved), change.hash);
+  assert.deepEqual(inspectMetadata(saved).value, { ...inspectMetadata(original).value, sources: [kept, replacement] });
+  assert.ok(saved.toString().endsWith(body('summary') + '\nManual edit.\n'));
+  assert.deepEqual(await fs.readdir(f.notes), ['summary.md']);
+});
+
+test('a mixed repair previews the matching path correction and refuses a changed long locator without saving either', async t => {
+  const f = await fixture(t, { notes: [] });
+  const prefix = 'L'.repeat(SOURCE_LOCATOR_LENGTH);
+  const source = { type: 'document', ref: 'design.md', locator: prefix + '1', version: 'v1' };
+  const replacement = { ...source, ref: '../archive/design.md' };
+  await fs.writeFile(f.file('edited'), note('edited', { sources: [{ ...source, locator: prefix + '2' }] }));
+  await fs.writeFile(f.file('preserved'), note('preserved', { sources: [source] }));
+  const repairs = ['edited.md', 'preserved.md'].map(target => ({
+    target, operations: [{ op: 'replace-sources', sources: [0], with: replacement }],
+  }));
+  const before = await tree(f.notes), preview = await f.preview(repairs);
+  assert.deepEqual(preview.targets.map(item => [path.basename(item.target), item.state, item.code]), [
+    ['edited.md', 'refused', 'NOTE_SOURCE_LOCATOR'], ['preserved.md', 'change', undefined],
+  ]);
+  assert.deepEqual(JSON.parse(preview.targets[1].changes).sources.added, [{ index: 0, source: replacement }]);
+  assert.deepEqual(await tree(f.notes), before);
+  await code('REPAIR_TARGET_REFUSED', () => f.repair(repairs, preview.proposal));
+  assert.deepEqual(await tree(f.notes), before);
+  await untouched(f);
 });
 
 test('a reviewed change list that exceeds one page is followed with its cursor, like the preview', async t => {

@@ -62,7 +62,7 @@ test('workspace document sources stay in private metadata for new notes and sour
   assert.equal(created.hash, hash(created.bytes)); assert.deepEqual(await fs.readdir(f.root), []);
   await fs.writeFile(path.join(f.root, 'existing.md'), created.bytes);
   const update = await f.open(); await update.read_note({ target: 'existing.md' });
-  const addition = { type: 'document', ref: 'Synthetic design', locator: 'Badge proposal' };
+  const addition = { type: 'document', ref: 'Synthetic design', locator: 'Badge proposal '.padEnd(SOURCE_LOCATOR_LENGTH, 'é') };
   const receipt = await update.draft_note({ target: 'existing.md', content: body, summary: 'Retain inspected design source', sources: [addition] });
   assert.equal(receipt.changed, true);
   const revised = (await finish(update)).drafts[0];

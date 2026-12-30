@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDocument } from 'yaml';
-import { REPAIR_LIMITS, assertRepairScope, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, inspectNoteHealth, serializeRepair, summarizeRepair,
+import { NOTE_PROFILE, REPAIR_LIMITS, SOURCE_LOCATOR_LENGTH, assertRepairScope, constructRepair, createGeneratedNote, describeRepair, inspectMetadata, inspectNoteHealth, serializeRepair, summarizeRepair,
   preserveMetadata, validateNote, validateRepairOperations } from '../../src/notes/index.mjs';
 
 const sha = character => `sha256:${character.repeat(64)}`;
@@ -135,12 +135,74 @@ test('selected sources are removed or replaced by a descriptor that a new note c
   assert.deepEqual(value(constructRepair(note, [{ op: 'strip-source-hashes' }, { op: 'replace-sources', sources: [4], with: { type: 'document', ref: 'repository' } }]).bytes).sources.length, 3);
   assert.equal(Object.hasOwn(value(constructRepair(note, [{ op: 'remove-sources', sources: [0, 1, 2, 3, 4] }]).bytes), 'sources'), false);
   for (const [code, replacement] of [['NOTE_SOURCE_REFERENCE', { type: 'document', ref: '/tmp/file.md' }], ['NOTE_SOURCE_FIELD', { type: 'document', ref: 'x', source_hash: sha('a') }],
-    ['NOTE_SOURCE_LOCATOR', { type: 'document', ref: 'x', locator: 'l'.repeat(121) }], ['NOTE_SOURCE_ARGUMENT', { type: 'session', ref: 'x' }]]) {
+    ['NOTE_SOURCE_LOCATOR', { type: 'document', ref: 'x', locator: 'l'.repeat(SOURCE_LOCATOR_LENGTH + 1) }], ['NOTE_SOURCE_ARGUMENT', { type: 'session', ref: 'x' }]]) {
     refused(code, () => constructRepair(note, [{ op: 'replace-sources', sources: [4], with: replacement }]));
   }
   refused('REPAIR_OPERATION_INVALID', () => constructRepair(note, [{ op: 'remove-sources', sources: [5] }]));
   refused('REPAIR_OPERATION_INVALID', () => constructRepair(note, [{ op: 'remove-sources', sources: [1] }, { op: 'replace-sources', sources: [1, 2], with: descriptor }]));
   refused('REPAIR_OPERATION_INVALID', () => constructRepair(Buffer.from(body), [{ op: 'remove-sources', sources: [0] }]));
+});
+
+test('a single ref correction preserves a long locator, its version and stored extensions across source pages', () => {
+  const locator = '📍'.repeat(NOTE_PROFILE.metadataString / 2);
+  const source = { type: 'document', ref: 'old.md', locator, version: 'v1' };
+  const stored = { ...source, source_hash: sha('a'), details: { tags: ['original'], votes: 3 } };
+  const next = { ...source, ref: '../archive/old.md' };
+  const first = Array.from({ length: NOTE_PROFILE.metadataItems }, (_, i) => ({ type: 'document', ref: `file-${i}.md` }));
+  const change = [{ op: 'replace-sources', sources: [first.length], with: next }];
+  for (const expanded of [true, false]) {
+    const note = generated(expanded, { sources: first, cuefluent_source_pages_v1: [[stored]] });
+    const repair = constructRepair(note, change);
+    const expected = { ...stored, ref: next.ref };
+    assert.deepEqual(value(repair.bytes).sources, [...first, expected]);
+    assert.deepEqual(repair.description.sources, {
+      removed: [{ index: first.length, source: stored }], added: [{ index: first.length, source: expected }],
+    });
+    assert.deepEqual(layout(repair.bytes), layout(note));
+    assert.doesNotThrow(() => assertRepairScope(note, repair.bytes));
+    assert.equal(constructRepair(repair.bytes, change).changed, false);
+  }
+});
+
+test('a path correction cannot silently cancel a requested hash removal on the same long source', () => {
+  const source = { type: 'document', ref: 'old.md', locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1) };
+  const strip = { op: 'strip-source-hashes' };
+  for (const key of ['source_hash', 'hash']) {
+    const note = generated(false, { sources: [{ ...source, [key]: sha('b') }] });
+    for (const ref of [source.ref, 'moved.md']) {
+      const change = { op: 'replace-sources', sources: [0], with: { ...source, ref } };
+      for (const operations of [[change, strip], [strip, change]])
+        refused('REPAIR_OPERATION_INVALID', () => constructRepair(note, operations));
+    }
+    const stripped = constructRepair(note, [strip]).bytes;
+    assert.deepEqual(value(stripped).sources, [source]);
+  }
+  const other = { type: 'document', ref: 'other.md' };
+  const note = generated(false, { sources: [source, { ...other, source_hash: sha('b') }] });
+  const moved = { ...source, ref: 'moved.md' };
+  const result = constructRepair(note, [strip, { op: 'replace-sources', sources: [0], with: moved }]);
+  assert.deepEqual(value(result.bytes).sources, [moved, other]);
+});
+
+test('long locators cannot be edited, borrowed, merged or attached to a changed version', () => {
+  const source = { type: 'document', ref: 'old.md', locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1), version: 'v1' };
+  const second = { type: 'document', ref: 'short.md', locator: 'Line 3' };
+  const old = generated(false, { sources: [source, second] });
+  const next = { ...source, ref: 'moved.md' };
+  const replace = (withSource, sources = [0]) => constructRepair(old, [{ op: 'replace-sources', sources, with: withSource }]);
+  for (const invalid of [{ ...next, version: 'v2' }, { type: 'document', ref: next.ref, locator: source.locator },
+    { ...next, locator: 'y' + next.locator.slice(1) }, { ...next, locator: 'a'.repeat(NOTE_PROFILE.metadataString + 1) }]) {
+    refused('NOTE_SOURCE_LOCATOR', () => replace(invalid));
+  }
+  for (const indexes of [[1], [0, 1]]) refused('NOTE_SOURCE_LOCATOR', () => replace(next, indexes));
+  refused('NOTE_SOURCE_REFERENCE', () => replace({ ...next, ref: '/private/new.md' }));
+  refused('NOTE_SOURCE_FIELD', () => replace({ ...next, hash: sha('a') }));
+  const edited = { ...next, locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH - 2) + '📍' };
+  assert.deepEqual(value(replace(edited).bytes).sources, [edited, second]);
+  for (const sources of [[{ ...next, locator: 'y' + next.locator.slice(1) }], [{ ...next, ref: 'file:///bad.md' }],
+    [{ ...next, version: 'v2' }], [source, next], [{ ...next, extra: 'added' }]]) {
+    refused('REPAIR_SCOPE_VIOLATION', () => assertRepairScope(old, generated(false, { sources })));
+  }
 });
 
 // Four entries in one expanded header, each in its own style: block with plain keys, a trailing comment and a
@@ -314,7 +376,7 @@ test('an alias directive cannot swallow trailing text, another comment, or a nes
 });
 
 test('source matching preserves later historical sources and describes a replacement that deduplicates a later citation', () => {
-  for (const extra of [{ source_hash: sha('b') }, { description: 'Historical details', source_hash: sha('c') }, { locator: 'x'.repeat(300) }]) {
+  for (const extra of [{ source_hash: sha('b') }, { description: 'Historical details', source_hash: sha('c') }, { locator: 'x'.repeat(SOURCE_LOCATOR_LENGTH + 1) }]) {
     const old = generated(false, { sources: [{ type: 'document', ref: 'file' }, { type: 'document', ref: 'repo', ...extra }] });
     const candidate = constructRepair(old, [{ op: 'replace-sources', sources: [0], with: { type: 'document', ref: 'repo' } }]).bytes;
     assert.deepEqual(value(candidate).sources, [{ type: 'document', ref: 'repo' }, { type: 'document', ref: 'repo', ...extra }]);
