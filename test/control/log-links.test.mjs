@@ -47,6 +47,23 @@ test('a read-only preview and automatic relocation change only the approved href
   assert.deepEqual(await f.read(), f.expected);
 });
 
+test('a note save still logs its event after a formatter removes escapes from an archived label', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.apply((await f.preview()).proposal)).state, 'saved');
+  const edited = f.expected.toString().replace(String.raw`meetings\/Design \#1\.md`, target);
+  assert.notEqual(edited, f.expected.toString());
+  await fs.writeFile(f.log, edited);
+  const saved = await f.create();
+  assert.equal(saved.state, 'saved');
+  const log = await f.read();
+  assert.ok(log.toString().startsWith(edited));
+  const { entries, unrecognizedEntries } = queryLogEntries(log, { year: f.year });
+  assert.equal(unrecognizedEntries, 0);
+  assert.equal(entries.filter(entry => entry.target === 'later.md').length, 1);
+  assert.equal(entries.filter(entry => entry.target === target && entry.archivePath === archiveFolder + '/' + target).length, 2);
+  await assert.rejects(f.preview(restore), { code: 'LOG_ENTRY_INVALID' });
+});
+
 test('after removing the original, archive evidence still verifies and a normal append survives the inverse relocation', async t => {
   const f = await fixture(t), { proposal } = await f.preview(), requestId = randomUUID();
   const saved = await f.apply(proposal, { requestId });

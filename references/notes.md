@@ -673,7 +673,10 @@ queries. Redirected entries also carry `archivePath`, relative to the
 parent of the notes folder. It is an inert pointer. A log query never
 opens it. Event IDs, project IDs (including older names), dates, headings,
 summaries, manual text and metadata stay intact. Maintenance adds no entry.
-Review any links in free text separately.
+Removing optional Markdown escapes from a redirected label leaves the
+entry readable and allows later appends when the path still matches.
+Redirecting or restoring a link requires the writer's original label,
+including its escapes. Review any links in free text separately.
 
 ## Draft workspace
 

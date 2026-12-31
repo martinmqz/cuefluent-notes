@@ -90,11 +90,11 @@ function parseEntry(line, timezone, primaryHref) {
     if (!link[2].startsWith('../') || !link[1]) return null;
     let target, archivePath;
     if (link[2].startsWith('../../')) {
-      // Only an intact writer label can identify the historical note within
-      // an archive. Its entire relative name must be retained as the suffix.
+      // A formatter can remove optional Markdown escapes. Match the full
+      // historical path here and require the exact writer label only on rewrite.
       target = unescapeText(link[1]);
       const path = decodeURIComponent(link[2].slice(6));
-      if (primaryHref !== link[2] || escapeText(target) !== link[1] || !path.endsWith(`/${target}`)) return null;
+      if (primaryHref !== link[2] || !path.endsWith(`/${target}`)) return null;
       archivePath = archiveLocation(path.slice(0, -target.length - 1), target);
       if (`../../${encodedPath(archivePath)}` !== link[2]) return null;
     } else {

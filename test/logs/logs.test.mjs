@@ -166,6 +166,26 @@ test('archived markers retain retry, ordinary append, cursor and historical targ
   }
 });
 
+test('optional label escapes do not affect archived history, retries or later appends, but relocation requires the writer label', () => {
+  const target = 'meetings/trial.md', args = { year: options.year, target, archiveFolder: 'history', direction: 'archive' };
+  const live = append(create(), 1, { target }), moved = relocateLogLinks(live, args);
+  const label = String.raw`meetings\/trial\.md`;
+  const expected = queryLogEntries(moved.bytes, options).entries;
+  assert.equal(expected[0].archivePath, 'history/meetings/trial.md');
+  for (const replacement of [target, String.raw`meetings/trial\.md`]) {
+    const edited = Buffer.from(moved.bytes.toString().replace(label, replacement));
+    assert.notDeepEqual(edited, moved.bytes);
+    assert.equal(inspectLogSeries([{ year: options.year, bytes: edited }]).seriesId, options.seriesId);
+    assert.deepEqual(queryLogEntries(edited, { ...options, target }).entries, expected);
+    assert.deepEqual(appendLogEntry(edited, event(1, { target }), options).bytes, edited);
+    const added = append(edited, 2);
+    assert.deepEqual(added.subarray(0, edited.length), edited);
+    assert.equal(inspectAnnualLog(added, options).entryCount, 2);
+    assert.throws(() => relocateLogLinks(live.toString().replace(label, replacement), args), { code: 'LOG_ENTRY_INVALID' });
+    assert.throws(() => relocateLogLinks(edited, { ...args, direction: 'restore' }), { code: 'LOG_ENTRY_INVALID' });
+  }
+});
+
 test('unsafe paths, noncanonical archive labels or hrefs and ambiguous marked links cannot be relocated', () => {
   const target = event().target, args = { year: 2026, target, archiveFolder: 'history', direction: 'archive' };
   const bytes = append(create()), text = bytes.toString();
@@ -177,7 +197,7 @@ test('unsafe paths, noncanonical archive labels or hrefs and ambiguous marked li
   for (const change of [{ target: '../x.md' }, { target: 'logs/2026.md' }, { direction: 'move' }, { target: 'x'.repeat(2045) + '.md', archiveFolder: 'z'.repeat(2048) }]) {
     assert.throws(() => relocateLogLinks(bytes, { ...args, ...change }), { code: 'LOG_ARGUMENT' });
   }
-  for (const replacement of ['manually relabeled', target, `decoy](../different.md)[${label}`]) {
+  for (const replacement of ['manually relabeled', 'other/topic.md', `decoy](../different.md)[${label}`]) {
     const edited = text.replace(label, replacement);
     assert.throws(() => relocateLogLinks(edited, args), { code: 'LOG_ENTRY_INVALID', file: '2026.md', line: moved.lines[0] });
     const malformed = moved.bytes.toString().replace(label, replacement);
