@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fail } from '../core/errors.mjs';
 import { isLogArchivePath } from '../core/note-path.mjs';
 import { relocateLogLinks } from '../logs/index.mjs';
-import { logRelative } from '../logs/storage.mjs';
+import { logRelative, readLogSnapshot } from '../logs/storage.mjs';
 import { NOTE_PROFILE } from '../notes/profile.mjs';
 import { hashBytes, readSnapshot } from '../storage/files.mjs';
 import { readPublicationSource } from '../storage/note-writer.mjs';
@@ -41,7 +41,7 @@ export async function proposeLogLinks(store, { projectId, year, target, archiveF
   const { file, chain } = await inspectParent(pin, relative);
   const log = publication ? null : await observe(pin, relative);
   if (log?.reason) evidence();
-  const original = publication ?? await readSnapshot(pin, relative, limit);
+  const original = publication ?? await readLogSnapshot(pin, relative);
   const identity = original.identity;
   if (log && !sameIdentity(log.stat, identity)) logLinksChanged();
   const { bytes, lines, before, after } = relocateLogLinks(original.bytes, { year, target, archiveFolder, direction });

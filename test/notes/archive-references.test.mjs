@@ -46,11 +46,14 @@ test('only annual log links with an exact writer boundary can match an approved 
   const href = '../../old/./team/Release%20%231.md';
   const resolve = (value, from = 'logs/2026.md', kind = 'link') => resolveLibraryReference(from, { kind, value }, archive);
   assert.deepEqual(resolve(href), { kind: 'archive', archiveIndex: 0, check: { status: 'resolved' } });
+  assert.deepEqual(resolve(href + '#sign-off'), resolve(href));
+  assert.deepEqual(resolve(href + '#sign-off-%31'), resolve(href));
+  assert.deepEqual(resolve(href + '#missing').check, { status: 'unresolved', reason: 'missing-heading' });
   assert.equal(resolveLibraryReference('logs/2026.md', { kind: 'link', value: href }).kind, 'unresolved');
   assert.equal(resolve(href, 'guides/2026.md').kind, 'unresolved');
   assert.equal(resolve(href, 'logs/2026.md', 'source').kind, 'unresolved');
   for (const value of [href.replace('/./', '/%2e/'), href.replace('team/', 'team/./'), href.replace('team/', 'team/../team/'),
-    href.replace('old/', 'other/'), href.replace('old/', '%6Fld/'), href + '#sign-off'])
+    href.replace('old/', 'other/'), href.replace('old/', '%6Fld/'), href + '#%zz', href + '?query#sign-off'])
     assert.equal(resolve(value).kind, 'unresolved', value);
 });
 

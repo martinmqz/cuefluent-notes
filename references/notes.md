@@ -322,6 +322,8 @@ source index to locate the citation. Review details are sampled.
   Restart the review after restoring access.
 - With separate protected log permission, a library review also checks
   Markdown links from those logs against the approved archive list.
+  For a manual link such as `../../old/./team/note.md#decision`, it
+  checks the archived file and then the heading named by the fragment.
   `relations.logArchived` counts verified archive links and
   `relations.logUnchecked` counts approved links whose targets could
   not be checked. Missing files and headings count in `logUnresolved`.

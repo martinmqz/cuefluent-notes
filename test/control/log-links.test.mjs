@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { hashBytes } from '../../src/storage/files.mjs';
 import { queryLogEntries } from '../../src/logs/index.mjs';
-import { validateNote } from '../../src/notes/index.mjs';
+import { NOTE_PROFILE, validateNote } from '../../src/notes/index.mjs';
 import { describeFailure } from '../../src/diagnostics.mjs';
 import { logLinksFixture as fixture, archiveFolder, target, before, after } from '../support/log-links.mjs';
 
@@ -86,6 +86,32 @@ test('log-link refusals give safe history and size checks without exposing or ch
     assert.equal((await f.read()).toString(), source);
   }
   assert.equal((await f.status()).run, null);
+});
+
+test('preview and relocation report an oversized annual log without admitting a run or changing it', async t => {
+  const f = await fixture(t), { proposal } = await f.preview();
+  await fs.truncate(f.log, NOTE_PROFILE.fileBytes + 1);
+  const original = await f.read();
+  for (const invoke of [() => f.preview(), () => f.apply(proposal)]) {
+    await assert.rejects(invoke(), error => {
+      const result = describeFailure(error);
+      assert.equal(result.error, 'LOG_NOTE_INVALID');
+      assert.match(result.recovery, /preserve the log/i);
+      assert.match(result.recovery, /size limit/i);
+      return true;
+    });
+  }
+  assert.equal((await f.status()).run, null);
+  assert.deepEqual(await f.read(), original);
+});
+
+test('protected manual links check headings separately from the redirected archive path', async t => {
+  const f = await fixture(t);
+  await fs.appendFile(f.log, `\n## Personal entries\n\n[ok](${after}#decision) [bad](${after}#missing)\n`);
+  const report = await f.call('cuefluent_review_library', { logs: true, archive: { folder: archiveFolder, targets: [target] } });
+  const { logArchived, logUnresolved, logUnchecked } = report.relations;
+  assert.deepEqual([logArchived, logUnresolved, logUnchecked], [1, 1, 0]);
+  assert.doesNotMatch(JSON.stringify(report), /Personal entries|#missing|#decision/);
 });
 
 test('after removing the original, archive evidence still verifies and a normal append survives the inverse relocation', async t => {

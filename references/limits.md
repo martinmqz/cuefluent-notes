@@ -257,8 +257,10 @@ target and 4,096 combined including the slash. Each file and the resulting
 log must fit the note profile. Identical valid notes with an unsupported
 metadata version qualify for link changes because both copies stay intact.
 Library review still reports their archive coverage as unavailable.
-A complete preview fits 48 KiB and at most
-4,096 changed lines. An oversized change is refused as a whole.
+A complete preview fits 48 KiB and at most 4,096 changed lines.
+An oversized change is refused as a whole. An annual log above the 10 MiB
+read limit returns `LOG_NOTE_INVALID`. Preserve the log and report the
+limit. The separate 2 MiB metadata inspection limit still applies.
 
 Only canonical writer links with their original labels are eligible.
 Unrecognized entries or a mix of active and already redirected entries for

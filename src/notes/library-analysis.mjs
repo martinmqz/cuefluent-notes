@@ -228,7 +228,7 @@ export function resolveLibraryReference(from, { kind, value }, archive) {
     if (sibling) parts.length = 0;
     // Only canonical annual log links can carry a literal /./ boundary.
     // Keep all other sibling links subject to the ordinary traversal rules.
-    const redirected = sibling && kind === 'link' && /^logs\/[1-9]\d{3}\.md$/.test(from) && parseLogArchiveHref(value);
+    const redirected = sibling && kind === 'link' && /^logs\/[1-9]\d{3}\.md$/.test(from) && parseLogArchiveHref(file);
     for (const raw of (sibling ? file.slice(prefix.length) : file).split('/')) {
       if (redirected && raw === '.') continue;
       const part = decodeURIComponent(raw);
