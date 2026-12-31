@@ -432,7 +432,10 @@ test('CLI Claude MCP polling is read-only and accepts no caller native identitie
   const responses = server.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(responses.find(item => item.id === 1).result.serverInfo, { name: 'cuefluent-control', version: JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')).version });
   assert.deepEqual(responses.find(item => item.id === 2).result.tools.map(item => item.name),
-    ['cuefluent_invocation', 'cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes', 'cuefluent_review_library', 'cuefluent_preview_consolidation', 'cuefluent_preview_repair', 'cuefluent_repair_notes', 'cuefluent_preview_log_links', 'cuefluent_relocate_log_links', 'cuefluent_create_note', 'cuefluent_update_note', 'cuefluent_review_note', 'cuefluent_save_note', 'cuefluent_skip_note', 'cuefluent_setup', 'cuefluent_status']);
+    ['cuefluent_invocation', 'cuefluent_projects', 'cuefluent_list_notes', 'cuefluent_read_note', 'cuefluent_check_notes',
+      'cuefluent_review_library', 'cuefluent_maintain_topics', 'cuefluent_preview_consolidation',
+      'cuefluent_preview_repair', 'cuefluent_repair_notes', 'cuefluent_preview_log_links', 'cuefluent_relocate_log_links',
+      'cuefluent_create_note', 'cuefluent_update_note', 'cuefluent_review_note', 'cuefluent_save_note', 'cuefluent_skip_note', 'cuefluent_setup', 'cuefluent_status']);
   assert.equal(responses.find(item => item.id === 3).result.structuredContent.state, 'expired');
   assert.equal(responses.find(item => item.id === 4).result.isError, true);
   await assert.rejects(fs.access(f.storeRoot), { code: 'ENOENT' });
@@ -476,6 +479,12 @@ test('already running MCP servers discover first-time setup without restarting o
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
       assert.equal((await call('cuefluent_projects', {})).state, 'unconfigured');
       assert.equal((await call('cuefluent_list_notes', { projectId: 'demo' })).state, 'unconfigured');
+      const topics = (await request('tools/list', {})).result.tools.find(tool => tool.name === 'cuefluent_maintain_topics');
+      assert.equal(topics.annotations.readOnlyHint, true);
+      assert.deepEqual(topics.inputSchema.required.toSorted(), ['projectId', 'snapshot']);
+      for (const field of ['topics', 'routes', 'protect']) assert.equal(topics.inputSchema.properties[field].type, 'array');
+      assert.equal(Object.hasOwn(topics.inputSchema.properties, 'decisions'), false);
+      assert.equal((await call(topics.name, { projectId: 'demo', snapshot: '0'.repeat(64) + ':' + '1'.repeat(64) })).state, 'unconfigured');
       assert.deepEqual(await call('cuefluent_status', { projectId: 'demo' }), { state: 'unconfigured' });
       await assert.rejects(fs.access(f.storeRoot), { code: 'ENOENT' });
       const choices = { id: 'demo', root: f.cwd, destination: { kind: 'directory', path: f.notes }, saving: 'auto', activityLog: { enabled: false } };

@@ -44,12 +44,17 @@ or a newer Node 26 patch must be the Node the client launches; see
    to spot missing aliases, competing answers and broken evidence links.
    The preview leaves your files and desktop Library unchanged. Check the
    actual result order in Cuefluent.
-6. To verify archived evidence, ask **"Check the links and sources in my
+6. Ask **"Maintain these notes by topic. Which decisions belong in our
+   rollout and recovery guides? Keep open work visible."**
+   [Maintain by topic](references/notes.md#maintain-by-topic) maps individual
+   decisions to guides, even when they share a meeting section. You can
+   adjust the map and compare drafts without changing any files.
+7. To verify archived evidence, ask **"Check the links and sources in my
    rollout guide against `trial.md` in the sibling `notes-archive` folder."**
    [Archive verification](references/commands.md#verify-archived-references)
    reads only the archived files you approve. They stay outside the search
    model. No file moves or changes.
-7. If the activity log points to a note you plan to archive, keep identical
+8. If the activity log points to a note you plan to archive, keep identical
    copies in both locations and ask **"Preview redirecting the 2026 log
    links for meetings/trial.md to notes-archive/team."** Upgrade every
    writer to 0.31.0 or later first. [Log link maintenance](references/commands.md#redirect-or-restore-activity-log-links)

@@ -64,32 +64,22 @@ function inventory(scan, scope) {
   return { files, coverage, baseline, selection, logs, skipped };
 }
 
-// A destination is counted once, even if many notes contribute. Protected
-// notes, section-only contributions and in-place edits do not subtract files.
-function scenario(files, decisions, baseline, single, coverage, scope, scan) {
+// Topic maps can propose several homes for one source. Apply the same
+// lexical and inventory checks as a one-destination comparison, without
+// probing any paths outside the authorized inventory.
+export function inspectDestinations(files, names, coverage, scope, scan) {
   const known = new Map(files.map(file => [key(file.name), file]));
-  const choices = new Map(), leaving = new Set(), destinations = new Map();
-  for (const choice of decisions) {
-    const { target, action, destination, retain } = choice;
-    const source = known.get(key(target));
-    if (!source?.selected || source.name !== target) invalid();
-    choices.set(target, choice);
-    if (action === 'keep' || action === 'review') continue;
-    if (source.analysis.log || source.analysis.gaps.length) invalid();
-    if (action === 'consolidate') {
-      if (single) invalid();
-      const canonical = key(destination), existing = known.get(canonical);
-      if ((destinations.has(canonical) && destinations.get(canonical) !== destination) ||
-          (existing && (existing.name !== destination || existing.kind !== 'note' || !existing.analysis ||
-          existing.analysis.log || existing.analysis.gaps.length))) invalid();
-      destinations.set(canonical, destination);
-    }
-    if (!retain) leaving.add(target);
+  const destinations = new Map();
+  for (const destination of names) {
+    const canonical = key(destination), existing = known.get(canonical);
+    if ((destinations.has(canonical) && destinations.get(canonical) !== destination) ||
+        (existing && (existing.name !== destination || existing.kind !== 'note' || !existing.analysis ||
+        existing.analysis.log || existing.analysis.gaps.length))) invalid();
+    destinations.set(canonical, destination);
   }
-  // Reject impossible projections using only names already observed in scope.
-  // In particular, a new summary cannot also be another summary's folder.
   const blocked = new Set(Array.from(scan.blockedNames, key));
   const directories = new Map(Array.from(scan.directoryNames, name => [key(name), name]));
+  const status = new Map();
   for (const [canonical, destination] of destinations) {
     if (directories.has(canonical) || blocked.has(canonical)) invalid();
     const parts = destination.split('/');
@@ -100,18 +90,42 @@ function scenario(files, decisions, baseline, single, coverage, scope, scan) {
           (directories.has(prefix) && directories.get(prefix) !== parent)) invalid();
       directories.set(prefix, parent);
     }
+    const inspected = coverage.dependencies.state === 'complete' ||
+      (scope.folder && destination.startsWith(scope.folder + '/') && coverage.selection.state === 'complete');
+    status.set(destination, known.has(canonical) ? 'existing' : inspected ? 'new' : 'unknown');
   }
+  return status;
+}
+
+// A destination is counted once, even if many notes contribute. Protected
+// notes, section-only contributions and in-place edits do not subtract files.
+function scenario(files, decisions, baseline, single, coverage, scope, scan) {
+  const known = new Map(files.map(file => [key(file.name), file]));
+  const choices = new Map(), leaving = new Set(), names = [];
+  for (const choice of decisions) {
+    const { target, action, destination, retain } = choice;
+    const source = known.get(key(target));
+    if (!source?.selected || source.name !== target) invalid();
+    choices.set(target, choice);
+    if (action === 'keep' || action === 'review') continue;
+    if (source.analysis.log || source.analysis.gaps.length) invalid();
+    if (action === 'consolidate') {
+      if (single) invalid();
+      names.push(destination);
+    }
+    if (!retain) leaving.add(target);
+  }
+  const destinations = inspectDestinations(files, names, coverage, scope, scan);
   const retained = { ...baseline };
   for (const target of leaving) {
-    if (destinations.has(key(target))) invalid();
+    if (destinations.has(target)) invalid();
     const { health } = known.get(key(target)).analysis;
     retained.files--; retained.sections -= health.sections; retained.bytes -= health.bytes;
   }
-  const missing = [...destinations.values()].filter(name => !known.has(key(name)));
+  const missing = [...destinations.values()].filter(status => status !== 'existing');
   // An uninspected path might already hold a summary. A choice never widens
   // the scan to discover it or silently treats that path as a new file.
-  const uncertain = missing.filter(name => coverage.dependencies.state !== 'complete' &&
-    !(scope.folder && name.startsWith(scope.folder + '/') && coverage.selection.state === 'complete')).length;
+  const uncertain = missing.filter(status => status === 'unknown').length;
   const projected = { files: uncertain ? null : retained.files + missing.length, sections: destinations.size ? null : retained.sections,
     bytes: destinations.size ? null : retained.bytes };
   return { choices, leaving, forecast: { basis: 'inspected-files', original: baseline, retained, removed: leaving.size,
@@ -176,12 +190,17 @@ export function inspectLibraryScenario(scan, scope, decisions, single) {
   return { ...inspected, ...scenario(inspected.files, decisions, inspected.baseline, single, inspected.coverage, scope, scan) };
 }
 
+export function inspectLibraryGraph(files, leaving, archive, coverage) {
+  const graph = buildLibraryGraph(files, leaving, archive, coverage.logs.state);
+  if (graph.partial) for (const part of Object.values(coverage)) gap(part, 'graph-limit');
+  return graph;
+}
+
 /** A report is a hypothetical search selection over inspected files, including
  * opted-in protected logs. It cannot establish actual desktop membership. */
 export function buildLibraryReport(scan, scope, decisions, single) {
   const { files, coverage, selection, logs, skipped, choices, leaving, forecast } = inspectLibraryScenario(scan, scope, decisions, single);
-  const graph = buildLibraryGraph(files, leaving, scan.archive, coverage.logs.state);
-  if (graph.partial) for (const part of Object.values(coverage)) gap(part, 'graph-limit');
+  const graph = inspectLibraryGraph(files, leaving, scan.archive, coverage);
   // Archive targets supply outgoing evidence only. A gap there belongs to
   // the notes that cite it, regardless of incoming dependency coverage.
   const unchecked = [coverage.selection, coverage.dependencies, coverage.logs].some(part => part.state !== 'complete');

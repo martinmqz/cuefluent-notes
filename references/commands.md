@@ -155,6 +155,86 @@ make sure both identical copies are present again, then preview and approve
 `direction: "restore"`. This preserves intervening log entries. Repeat
 separately for each year that cites the note.
 
+### Maintain by topic
+
+In Claude Code or Codex, start with [a library review](#review-my-notes)
+of a directory project. Call `cuefluent_maintain_topics` with the same
+`projectId`, read scope, filters, permissions and returned `snapshot`.
+Omit the review's `decisions` and `cursor`. Without `routes`, the tool
+shows an inventory of sections. Include `protect` from the first call
+for selected notes that should stay intact. To limit **reads**, narrow
+the original review instead.
+
+For example, a trial meeting can inform two guides while a follow-up
+stays open. Substitute the actual snapshot, paths and section headings
+from the review and inventory.
+
+```json
+{
+  "projectId": "example-project",
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "targets": ["meetings/trial.md", "guides/rollout.md", "tasks/approval.md"],
+  "protect": ["tasks/approval.md"],
+  "topics": [
+    { "name": "Release", "destination": "guides/rollout.md" },
+    { "name": "Recovery", "destination": "guides/recovery.md" }
+  ],
+  "routes": [
+    { "target": "meetings/trial.md", "section": 1, "heading": "Decisions",
+      "kind": "decision", "fact": "Check the rollout in one region first.",
+      "topic": "Release", "query": "REL-72", "guideSection": 1, "guideHeading": "Verification" },
+    { "target": "meetings/trial.md", "section": 1, "heading": "Decisions",
+      "kind": "decision", "fact": "Restore the last verified configuration after a failed check.",
+      "topic": "Recovery", "query": "Failed rollout", "guideSection": 1, "guideHeading": "Restore" },
+    { "target": "meetings/trial.md", "section": 2, "heading": "Follow-up",
+      "kind": "action", "fact": "Sam still needs to confirm the approval date." }
+  ]
+}
+```
+
+If only the three named files were inspected, the proposed recovery
+guide has `unknown` availability. Preview the rollout edit first. To
+establish that the recovery guide would be new, repeat the review with
+permission to inspect the relevant directory.
+
+- `topics` names the subjects and their relative Markdown destinations.
+  Use unique names after normalization. Several subjects may share one
+  exact path. An existing guide must be selected. A guide cannot also
+  supply source routes in the same plan.
+- Each route gives the exact selected `target`, one-based H2 `section`,
+  matching `heading`, `kind` and a concise `fact`. A `decision` also needs
+  the exact topic name, a lookup `query` and the intended one-based
+  `guideSection` and `guideHeading`. Use one heading per destination
+  position. Repeat a source section for distinct facts or lookups.
+- For `action`, `conflict` or `no-change`, optionally name a topic and
+  omit the three lookup and guide fields. A `no-change` route must be
+  the only route for that section. Explain the reason in `fact`.
+
+Each `previewed` page identifies the proposal. Repeat the complete
+request with `cursor` set to `next` until it is null. Group chunks by
+`part`, check contiguous UTF-8 byte ranges from `start` to exclusive
+`end` through `totalBytes`, join each group's `content` in order and
+parse each assembled JSON array once.
+
+| Part | Contents |
+| --- | --- |
+| `notes` | Roles, mixed or unchanged notes, dependency counts and evidence gaps. |
+| `sections` | Selected source and guide headings, aliases, optional exact answer matches, destination suggestions and zero-based indexes into `routes`. |
+| `routes` | Supplied facts in input order. Decisions include the intended guide, heading comparison and competing lookups. |
+| `topics` | One group per destination with its names, availability and inputs for a draft comparison. |
+
+To regroup subjects, change a route or protect a note, repeat the full
+plan without a cursor. On `LIBRARY_REVIEW_ARGUMENT`, check the selections,
+headings and route fields. On `LIBRARY_REVIEW_CHANGED`, discard stale
+pages and repeat the review. See [how to read the map](notes.md#maintain-by-topic)
+and [topic planning limits](limits.md#topic-planning-limits).
+
+For a group with decisions and a verified destination, pass its
+`decisions`, `questions` and `evidence` to the [consolidation preview](#preview-a-consolidation)
+with the original scope and snapshot. Add one complete `candidate` for
+that destination, including its inspected `expectedHash` for an edit.
+Keep every `retain: true`. Omit the topic plan's other fields.
+
 ### Preview a consolidation
 
 In Claude Code or Codex, call `cuefluent_preview_consolidation` with the

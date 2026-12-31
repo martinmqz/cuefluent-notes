@@ -311,6 +311,28 @@ index covers at most 250,000 occurrences across the scan. A limit on
 analysis makes the affected coverage incomplete. Neither reference checks
 nor a modeled selection read or change desktop settings.
 
+### Topic planning limits
+
+[Maintain by topic](commands.md#maintain-by-topic) uses the directory
+review limits above and the exact reviewed scope. The tool checks
+selected sections only for competing lookups. Dependency-only files,
+protected notes and logs cannot supply destinations or assignments.
+
+- Supply up to 64 named topics, 128 selected paths to protect and
+  256 routes. A destination accepts up to 128 distinct contributors.
+  Section numbers are one-based H2 positions up to 10,000.
+- Use single-line values. In UTF-16 code units, topic names allow
+  128, queries 512, headings 1,024 and facts 2,048. Keep the entire
+  request within 1 MiB. The planner reserves 1 KiB for pagination
+  and framing. Allow for client metadata too.
+- The section index accepts up to 250,000 sections and alias occurrences
+  combined. Each JSON part allows 8 MiB. Reduce the scope on overflow
+  and disclose the narrower coverage. Each serialized page fits 48 KiB.
+- Each lookup samples up to eight current and eight proposed competitors.
+  Evidence locations come from the review's sample of up to 12 details
+  per note. Report omitted counts. When `graphPartial` is true, treat
+  relationship counts as incomplete.
+
 ### Consolidation preview limits
 
 The [consolidation preview](commands.md#preview-a-consolidation) uses the
