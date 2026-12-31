@@ -9,7 +9,7 @@ import { hashBytes, readSnapshot } from '../storage/files.mjs';
 import { readPublicationSource } from '../storage/note-writer.mjs';
 import { assertChain, inspectParent, lstatOrNull, pinDirectory, sameIdentity } from '../storage/paths.mjs';
 import { readSettings } from '../storage/store.mjs';
-import { inspectArchive, observe } from './library-archive.mjs';
+import { inspectArchiveCopy, observe } from './library-archive.mjs';
 
 export const logLinksChanged = () => fail('LOG_LINKS_CHANGED', 'Preview the current log and both note copies again.');
 const evidence = () => fail('LOG_LINKS_EVIDENCE', 'Verify the exact active and staged archive copies before changing links.');
@@ -29,14 +29,12 @@ export async function proposeLogLinks(store, { projectId, year, target, archiveF
   const pin = { ...root, canonicalRoot: await fs.realpath(root.root) };
   await assertChain(pin.chain);
   if (publication && publication.root !== pin.root) logLinksChanged();
-  const archive = await inspectArchive(project, { folder: archiveFolder, targets: [target] }, store, settings.value,
-    { notes: 1, bytes: NOTE_PROFILE.fileBytes });
-  const archived = archive.hashes.get(archiveFolder + '/' + target);
-  if (!archived) evidence();
+  const archive = await inspectArchiveCopy(project, archiveFolder, target, store, settings.value);
+  if (!archive.hash) evidence();
   const active = await observe(pin, target);
   if (active.reason || active.stat.size > limit.maxBytes) evidence();
   const copy = await readSnapshot(pin, target, limit);
-  if (copy.hash !== archived || !sameIdentity(active.stat, copy.identity)) evidence();
+  if (copy.hash !== archive.hash || !sameIdentity(active.stat, copy.identity)) evidence();
 
   // An interrupted publication can have the original in the writer's
   // identity-checked capture. Never substitute whatever is at the live path.

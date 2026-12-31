@@ -13,7 +13,7 @@ import { readProjectStatus } from '../../src/control/status.mjs';
 
 const skillVersion = '0.31.0';
 export const archiveFolder = 'evidence/team', target = 'meetings/Design #1.md';
-export const before = '../meetings/Design%20%231.md', after = '../../evidence/team/meetings/Design%20%231.md';
+export const before = '../meetings/Design%20%231.md', after = '../../evidence/team/./meetings/Design%20%231.md';
 
 export async function logLinksFixture(t, saving = 'auto') {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cue-log-links-')));

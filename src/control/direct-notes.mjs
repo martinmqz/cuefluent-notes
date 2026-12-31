@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail } from '../core/errors.mjs';
+import { isLogArchivePath } from '../core/note-path.mjs';
 import { packageVersion } from '../core/version.mjs';
 import { CHECK_CURSOR_PATTERN, REPAIR_CURSOR_PATTERN } from '../core/entry-contract.mjs';
 import { hashBytes } from '../storage/files.mjs';
@@ -108,6 +109,8 @@ function argumentsFor(name, input) {
         (rule.enum && !rule.enum.includes(value)) || (rule.pattern && new RegExp(rule.pattern).exec(value)?.[0] !== value)) invalid();
   }
   if (name === 'cuefluent_read_note' && result.start > 0 && result.expectedHash === undefined) invalid();
+  if ((name === 'cuefluent_preview_log_links' || name === 'cuefluent_relocate_log_links') &&
+      !isLogArchivePath(result.archiveFolder, result.target)) invalid();
   return Object.freeze(result);
 }
 

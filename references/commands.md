@@ -129,7 +129,9 @@ For example, with identical files already in both locations, pass this to
 The preview reads the two named copies and `logs/2026.md` without
 reserving a run. The archive folder is relative to the parent of the
 notes directory. This example changes the writer href from
-`../meetings/trial.md` to `../../notes-archive/team/meetings/trial.md`.
+`../meetings/trial.md` to `../../notes-archive/team/./meetings/trial.md`.
+Keep the literal `/./` in the link. It separates the archive folder from
+the original note path without changing which file the link opens.
 The result includes `saving`, a `proposal` and `changes` with `before`,
 `after` and one-based `lines`. Show them all. An empty list needs no save.
 Check [compatibility and limits](limits.md#activity-log-links) first.

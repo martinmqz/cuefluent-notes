@@ -254,12 +254,17 @@ One request selects one year, one active Markdown file and its byte-identical
 copy at the same relative path in a separate archive. The archive boundaries
 below apply. Use at most 2,048 UTF-16 code units each for the folder and
 target and 4,096 combined including the slash. Each file and the resulting
-log must fit the note profile. A complete preview fits 48 KiB and at most
+log must fit the note profile. Identical valid notes with an unsupported
+metadata version qualify for link changes because both copies stay intact.
+Library review still reports their archive coverage as unavailable.
+A complete preview fits 48 KiB and at most
 4,096 changed lines. An oversized change is refused as a whole.
 
 Only canonical writer links with their original labels are eligible.
 Unrecognized entries or a mix of active and already redirected entries for
-the same note and archive block the change. Check the history manually.
+the same note and archive block the change. Preserve the log and check
+its layout and history manually. If the result would exceed the file or
+source line limit, report the refusal and leave all entries intact.
 The preview binds the settings, annual log, both note copies and proposed
 bytes. The writer rechecks evidence before publication. Keep both copies
 unchanged throughout the operation.

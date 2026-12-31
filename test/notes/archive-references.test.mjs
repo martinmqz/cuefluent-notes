@@ -42,6 +42,18 @@ test('only direct sibling links and citations match exact approved paths after o
   assert.deepEqual(resolve('../../' + target), { kind: 'note', target: 'old/team/Release #1.md', fragment: null });
 });
 
+test('only annual log links with an exact writer boundary can match an approved sibling through /./', () => {
+  const href = '../../old/./team/Release%20%231.md';
+  const resolve = (value, from = 'logs/2026.md', kind = 'link') => resolveLibraryReference(from, { kind, value }, archive);
+  assert.deepEqual(resolve(href), { kind: 'archive', archiveIndex: 0, check: { status: 'resolved' } });
+  assert.equal(resolveLibraryReference('logs/2026.md', { kind: 'link', value: href }).kind, 'unresolved');
+  assert.equal(resolve(href, 'guides/2026.md').kind, 'unresolved');
+  assert.equal(resolve(href, 'logs/2026.md', 'source').kind, 'unresolved');
+  for (const value of [href.replace('/./', '/%2e/'), href.replace('team/', 'team/./'), href.replace('team/', 'team/../team/'),
+    href.replace('old/', 'other/'), href.replace('old/', '%6Fld/'), href + '#sign-off'])
+    assert.equal(resolve(value).kind, 'unresolved', value);
+});
+
 test('inventory verifies selected references without adding archive peers, following links or checking private rows', () => {
   const guide = file('guide.md', '[ok](../' + target + '#sign-off) [wrong](../' + target + '#other) ' +
     '[gone](../old/team/gone.md) [unsafe](../old/team/unsafe.md)', ['../' + target]);
@@ -89,7 +101,7 @@ test('protected log links use the explicit archive without revealing entries or 
     createdAt: '2026-01-01T00:00:00Z', skillVersion: '0.30.0' });
   const saved = appendLogEntry(bytes, { eventId: '12345678-1234-4123-8123-123456789012', projectId: 'synthetic',
     savedAt: '2026-01-02T00:00:00Z', action: 'created', target: 'team/Release #1.md', summary: 'Private entry' }, options);
-  const relocated = saved.bytes.toString().replace('](../team/', '](../../old/team/');
+  const relocated = saved.bytes.toString().replace('](../team/', '](../../old/./team/');
   const log = { name: 'logs/2026.md', kind: 'log', selected: false, status: 'read', bytes: Buffer.from(relocated +
     '\n## Personal entries\n\n[active](../guide.md) [jump](../../' + target + '#sign-off-1)\n' +
     '[bad](../../' + target + '#missing) [gone](../../old/team/gone.md) [unchecked](../../old/team/unsafe.md)\n' +

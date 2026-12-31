@@ -9,6 +9,32 @@ import { ownDirectAttempt, withAttemptWriter } from '../../src/storage/attempts.
 import { prepareNotePublication, publishNotePublication } from '../../src/storage/note-writer.mjs';
 import { pinDirectory } from '../../src/storage/paths.mjs';
 import { logRelative } from '../../src/logs/storage.mjs';
+import { probeGate } from '../../src/storage/gates.mjs';
+import { gateOptions } from '../../src/storage/store.mjs';
+
+test('saving prepares both copies outside the writer gate and rechecks the archive inside it', async t => {
+  const f = await logLinksFixture(t, 'review');
+  const { runId, revision } = await f.apply((await f.preview()).proposal);
+  const reads = [], open = fs.open, realpath = fs.realpath;
+  const available = () => Boolean(probeGate(f.store.writerGate, gateOptions).available);
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === f.archived || file === f.active) reads.push([file, available()]);
+    return open(file, ...args);
+  });
+  let changed = false;
+  t.mock.method(fs, 'realpath', async (file, ...args) => {
+    if (reads.length && !changed && file === path.dirname(f.log) && !available()) {
+      changed = true;
+      await fs.appendFile(f.archived, '\nChanged after preparation.\n');
+    }
+    return realpath(file, ...args);
+  });
+  await assert.rejects(f.call('cuefluent_save_note', { runId, revision }), { code: 'LOG_LINKS_CHANGED' });
+  assert.deepEqual(reads, [[f.archived, true], [f.active, true]]);
+  assert.equal(changed, true);
+  assert.deepEqual(await f.read(), f.original);
+  assert.equal((await f.call('cuefluent_skip_note', { runId, revision })).state, 'skipped');
+});
 
 // Stop at a real writer checkpoint, before or after publication but before
 // the draft has its saved receipt. Recovery must distinguish the two states.

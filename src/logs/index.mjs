@@ -1,7 +1,7 @@
 import { htmlParts } from '../notes/markdown.mjs';
 import { createHash } from 'node:crypto';
 import { fail } from '../core/errors.mjs';
-import { isLogArchivePath, isMarkdownPath } from '../core/note-path.mjs';
+import { encodedLogPath, isLogArchivePath, isMarkdownPath, logArchiveHref, parseLogArchiveHref } from '../core/note-path.mjs';
 import { createGeneratedNote, decodeNote, noteNewline, inspectMetadata, isLogEntryMarker, isNoteTimestamp, NOTE_PROFILE, validateNote } from '../notes/index.mjs';
 import { inlineText, parseMarkdown } from '../notes/markdown.mjs';
 
@@ -18,8 +18,6 @@ const safeText = (value, max) => typeof value === 'string' && value.length > 0 &
 const visibleText = (value, max) => typeof value === 'string' && value.length <= max && value.trim().length > 0 && !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
 const escapeText = value => value.replace(punctuation, '\\$&');
 const unescapeText = value => value.replace(/\\([!-/:-@\[-`{-~])/g, '$1');
-const encodedSegment = value => encodeURIComponent(value).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
-const encodedPath = value => value.split('/').map(encodedSegment).join('/');
 
 /** Only bounded locations within the requested public log directory may cross
  * the tool boundary; exception messages and arbitrary paths remain private. */
@@ -72,7 +70,7 @@ function entryValue(entry, timezone) {
 }
 
 function entryLine(entry) {
-  const href = `../${encodedPath(entry.target)}`;
+  const href = `../${encodedLogPath(entry.target)}`;
   return `- ${entry.savedAt} | ${entry.action} | ${entry.projectId} | [${escapeText(entry.target)}](${href}) | ${entry.heading === undefined ? '' : escapeText(entry.heading)} | ${escapeText(entry.summary)} <!-- note-log-entry event=${entry.eventId} project=${entry.projectId} -->`;
 }
 
@@ -90,17 +88,15 @@ function parseEntry(line, timezone, primaryHref) {
     if (!link[2].startsWith('../') || !link[1]) return null;
     let target, archivePath;
     if (link[2].startsWith('../../')) {
-      // A formatter can remove optional Markdown escapes. Match the full
-      // historical path here and require the exact writer label only on rewrite.
-      target = unescapeText(link[1]);
-      const path = decodeURIComponent(link[2].slice(6));
-      if (primaryHref !== link[2] || !path.endsWith(`/${target}`)) return null;
-      archivePath = archiveLocation(path.slice(0, -target.length - 1), target);
-      if (`../../${encodedPath(archivePath)}` !== link[2]) return null;
+      // A formatter may remove optional escapes. The label can confirm the
+      // historical target, but can never choose a different suffix of the href.
+      const location = parseLogArchiveHref(link[2]);
+      if (!location || primaryHref !== link[2] || unescapeText(link[1]) !== location.target) return null;
+      ({ target, archivePath } = location);
     } else {
       // Ordinary hand edits may change the label. The link identifies the target.
       target = decodeURIComponent(link[2].slice(3));
-      if (`../${encodedPath(target)}` !== link[2]) return null;
+      if (`../${encodedLogPath(target)}` !== link[2]) return null;
     }
     const result = entryValue({ eventId: marker[1], projectId: fields[2], savedAt: fields[0].slice(2), action: fields[1], target, ...(fields[4] ? { heading: unescapeText(fields[4]) } : {}), summary: unescapeText(fields[5].slice(0, -marker[0].length - 1)) }, timezone);
     if (marker[2] !== result.projectId) return null;
@@ -218,7 +214,7 @@ export function inspectLogSeries(files, expected = {}) {
 export function relocateLogLinks(bytes, { year, target, archiveFolder, direction } = {}) {
   requireLog(direction === 'archive' || direction === 'restore', 'LOG_ARGUMENT');
   const path = archiveLocation(archiveFolder, target);
-  const live = `../${encodedPath(target)}`, archived = `../../${encodedPath(path)}`;
+  const live = `../${encodedLogPath(target)}`, archived = logArchiveHref(archiveFolder, target);
   const [before, after] = direction === 'archive' ? [live, archived] : [archived, live];
   const annual = inspect(bytes, { year }), lines = [], chunks = [];
   let offset = 0, atDestination;

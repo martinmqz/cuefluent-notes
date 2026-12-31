@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { hashBytes } from '../../src/storage/files.mjs';
 import { queryLogEntries } from '../../src/logs/index.mjs';
+import { validateNote } from '../../src/notes/index.mjs';
+import { describeFailure } from '../../src/diagnostics.mjs';
 import { logLinksFixture as fixture, archiveFolder, target, before, after } from '../support/log-links.mjs';
 
 const restore = { direction: 'restore' };
@@ -64,6 +66,28 @@ test('a note save still logs its event after a formatter removes escapes from an
   await assert.rejects(f.preview(restore), { code: 'LOG_ENTRY_INVALID' });
 });
 
+test('log-link refusals give safe history and size checks without exposing or changing the annual log', async t => {
+  const f = await fixture(t), text = f.original.toString();
+  for (const [code, source] of [
+    ['LOG_ENTRY_INVALID', text.replace(before, after)],
+    ['LOG_NOTE_INVALID', text + '\n' + 'x'.repeat(65537)],
+    ['LOG_INVALID', text.replace('About this log', 'Unexpected layout')],
+  ]) {
+    await fs.writeFile(f.log, source);
+    await assert.rejects(f.preview(), error => {
+      const result = describeFailure(error, { stage: 'tool', toolName: 'cuefluent_preview_log_links' });
+      assert.equal(result.error, code);
+      assert.match(result.recovery, /preserve the (?:activity )?log/i);
+      assert.match(result.recovery, /mixed/i);
+      assert.match(result.recovery, /size limit/i);
+      assert.doesNotMatch(JSON.stringify(result), hidden);
+      return true;
+    });
+    assert.equal((await f.read()).toString(), source);
+  }
+  assert.equal((await f.status()).run, null);
+});
+
 test('after removing the original, archive evidence still verifies and a normal append survives the inverse relocation', async t => {
   const f = await fixture(t), { proposal } = await f.preview(), requestId = randomUUID();
   const saved = await f.apply(proposal, { requestId });
@@ -119,8 +143,10 @@ test('review exposes only the change list and supports Keep pending, Discard and
 test('invalid selections, missing evidence and unequal copies never admit a run', async t => {
   const f = await fixture(t), { proposal } = await f.preview();
   for (const extra of [{ target: '../outside.md' }, { target: 'logs/' + f.year + '.md' }, { archiveFolder: '../evidence' },
-    { year: String(f.year) }, { direction: 'move' }, { extra: true }])
+    { archiveFolder: 'evidence/NUL' }, { target: 'x.txt' }, { year: String(f.year) }, { direction: 'move' }, { extra: true }]) {
     await assert.rejects(f.preview(extra), invalid);
+    await assert.rejects(f.apply(proposal, extra), invalid);
+  }
   await assert.rejects(f.preview({ archiveFolder: 'notes' }), { code: 'LIBRARY_REVIEW_ARGUMENT' });
   await assert.rejects(f.apply(undefined), invalid);
   await assert.rejects(f.apply('f'.repeat(64)), changed);
@@ -131,6 +157,29 @@ test('invalid selections, missing evidence and unequal copies never admit a run'
   await assert.rejects(f.apply(proposal), evidence);
   assert.deepEqual(await f.read(), f.original);
   assert.equal((await f.status()).run, null);
+});
+
+test('copy equality works with unsupported metadata without granting library coverage or accepting invalid notes or logs', async t => {
+  const f = await fixture(t);
+  const future = Buffer.from(f.note.toString().replace('schema_version: 1', 'schema_version: 99'));
+  const validation = validateNote(future);
+  assert.ok(validation.valid);
+  assert.equal(validation.metadata.status, 'unsupported');
+  for (const bytes of [Buffer.from('# No sections'), f.original]) {
+    await fs.writeFile(f.active, bytes);
+    await fs.writeFile(f.archived, bytes);
+    await assert.rejects(f.preview(), evidence);
+  }
+  await fs.writeFile(f.active, future);
+  await fs.writeFile(f.archived, future);
+  assert.equal((await f.apply((await f.preview()).proposal)).state, 'saved');
+  assert.deepEqual(await f.read(), f.expected);
+  const report = await f.call('cuefluent_review_library', { logs: true, archive: { folder: archiveFolder, targets: [target] } });
+  assert.equal(report.coverage.archive.state, 'unavailable');
+  assert.equal(report.relations.logUnchecked, 2);
+  assert.equal((await f.apply((await f.preview(restore)).proposal, restore)).state, 'saved');
+  assert.deepEqual(await f.read(), f.original);
+  for (const file of [f.active, f.archived]) assert.deepEqual(await fs.readFile(file), future);
 });
 
 test('both copies can still match but an edit requires a new preview, and the archived copy is rechecked on Save', async t => {

@@ -20,3 +20,21 @@ export function isLogArchivePath(folder, target) {
     !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part) &&
     !/^(?:logs|\.git|\.hg|\.svn|\.trash|\.trashes|\$recycle\.bin)$/i.test(part));
 }
+
+const encodedSegment = value => encodeURIComponent(value).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+export const encodedLogPath = value => value.split('/').map(encodedSegment).join('/');
+
+// A single literal current-directory component marks the start of the
+// historical target without changing the resolved file or the event marker.
+export const logArchiveHref = (folder, target) => `../../${encodedLogPath(folder)}/./${encodedLogPath(target)}`;
+
+export function parseLogArchiveHref(href) {
+  if (!href.startsWith('../../')) return null;
+  const parts = href.slice(6).split('/./');
+  if (parts.length !== 2) return null;
+  try {
+    const [folder, target] = parts.map(decodeURIComponent);
+    if (!isLogArchivePath(folder, target) || logArchiveHref(folder, target) !== href) return null;
+    return { target, archivePath: `${folder}/${target}` };
+  } catch { return null; }
+}

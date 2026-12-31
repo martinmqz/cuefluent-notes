@@ -128,7 +128,7 @@ test('code examples never acknowledge an event, and active malformed/duplicate m
 test('archive and inverse change only marked primary hrefs across months and projects, preserving all other bytes', () => {
   const target = 'meetings/é ](demo) #%.MD', archiveFolder = 'archive 1/é!';
   const args = { year: 2026, target, archiveFolder, direction: 'archive' };
-  const before = '../meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD', after = '../../archive%201/%C3%A9%21/meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD';
+  const before = '../meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD', after = '../../archive%201/%C3%A9%21/./meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD';
   const first = append(create({ expandedMetadata: true }), 1, { target, heading: 'Keep | this', summary: 'Edited' });
   const other = append(first, 2, { target: 'other/é ](demo) #%.MD' });
   const both = append(other, 3, { target, projectId: 'other', savedAt: '2026-08-10T15:00:00Z', action: 'updated' });
@@ -186,6 +186,21 @@ test('optional label escapes do not affect archived history, retries or later ap
   }
 });
 
+test('an archived target cannot be shortened or lengthened by editing its label', () => {
+  const target = 'meetings/a.md', args = { year: options.year, target, archiveFolder: 'history/team', direction: 'archive' };
+  const moved = relocateLogLinks(append(create(), 1, { target }), args);
+  for (const label of ['a.md', 'a\\.md', 'team/meetings/a.md']) {
+    const edited = moved.bytes.toString().replace('meetings\\/a\\.md', label);
+    assert.notEqual(edited, moved.bytes.toString());
+    const result = queryLogEntries(edited, options);
+    assert.equal(result.unrecognizedEntries, 1);
+    assert.deepEqual(result.entries, []);
+    assert.throws(() => inspectLogSeries([{ year: options.year, bytes: edited }]), { code: 'LOG_ENTRY_INVALID' });
+    assert.throws(() => append(edited, 2), { code: 'LOG_INVALID' });
+    assert.throws(() => relocateLogLinks(edited, { ...args, direction: 'restore' }), { code: 'LOG_ENTRY_INVALID' });
+  }
+});
+
 test('unsafe paths, noncanonical archive labels or hrefs and ambiguous marked links cannot be relocated', () => {
   const target = event().target, args = { year: 2026, target, archiveFolder: 'history', direction: 'archive' };
   const bytes = append(create()), text = bytes.toString();
@@ -205,8 +220,9 @@ test('unsafe paths, noncanonical archive labels or hrefs and ambiguous marked li
   }
   const extra = text.replace(`(${moved.before})`, `(${moved.before})[decoy](../different.md)`);
   assert.throws(() => relocateLogLinks(extra, args), { code: 'LOG_ENTRY_INVALID' });
-  for (const path of ['../../history/other.md', `../../${target}`, `../../../history/${target}`, `../../%68istory/${target}`,
-    `../../history%2F${target}`, `../../history/%2E%2E/${target}`, `../../%FF/${target}`, `../../logs/${target}`, `../../history/${target}#extra`]) {
+  for (const path of ['../../history/./other.md', `../../${target}`, `../../../history/./${target}`, `../../%68istory/./${target}`,
+    `../../history/${target}`, `../../history/%2E/${target}`, `../../history/./team/./${target}`, `../../history%2Fteam/./${target}`,
+    `../../history/%2E%2E/./${target}`, `../../%FF/./${target}`, `../../logs/./${target}`, `../../history/./${target}#extra`]) {
     const edited = moved.bytes.toString().replace(moved.after, path);
     assert.throws(() => inspectLogSeries([{ year: 2026, bytes: edited }]), { code: 'LOG_ENTRY_INVALID' });
     assert.throws(() => relocateLogLinks(edited, args), { code: 'LOG_ENTRY_INVALID' });
