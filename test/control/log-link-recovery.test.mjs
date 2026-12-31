@@ -58,13 +58,17 @@ test('a completed log link write only reconciles on retry even if the original n
   assert.equal((await f.status()).run, null);
 });
 
-test('renaming the logs directory after a preview cannot redirect the save through a case alias', async t => {
+test('a case-only rename of the logs directory after preview refuses the save and preserves the log', async t => {
   const f = await logLinksFixture(t, 'review');
   const { runId, revision } = await f.apply((await f.preview()).proposal);
-  const renamed = path.join(f.notes, 'LOGS');
-  await fs.rename(path.dirname(f.log), renamed);
-  await assert.rejects(f.call('cuefluent_save_note', { runId, revision }), error =>
-    ['LOG_LINKS_CHANGED', 'PATH_CHANGED', 'PATH_MISSING', 'ENOENT'].includes(error.code));
+  const original = path.dirname(f.log), renamed = path.join(f.notes, 'LOGS');
+  await fs.rename(original, renamed);
+  // A missing pinned parent fails the directory check. If the old spelling
+  // still resolves, the exact spelling check must catch the alias instead.
+  const alias = await fs.stat(original, { throwIfNoEntry: false });
+  await assert.rejects(f.call('cuefluent_save_note', { runId, revision }),
+    { code: alias ? 'LOG_LINKS_CHANGED' : 'PATH_UNSAFE' });
+  assert.ok(!(await fs.readdir(f.notes)).includes('logs'));
   assert.deepEqual(await fs.readFile(path.join(renamed, path.basename(f.log))), f.original);
   assert.equal((await f.call('cuefluent_skip_note', { runId, revision })).state, 'skipped');
 });
