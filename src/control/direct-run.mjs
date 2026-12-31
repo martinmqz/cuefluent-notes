@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { fail } from '../core/errors.mjs';
-import { createRun, validateRunScope } from '../core/run.mjs';
+import { createRun, isMaintenanceRun, validateRunScope } from '../core/run.mjs';
 import { writeJSON } from '../storage/files.mjs';
 import { withProject } from '../storage/store.mjs';
 import { ownDirectAttempt } from '../storage/attempts.mjs';
@@ -12,15 +12,15 @@ import { reviewRun, completedOutcome } from './review.mjs';
 
 const busy = run => ({ state: 'busy', projectId: run.projectId });
 
-/** Reserve, draft and settle one direct run: a note request or a metadata
- * repair. `scope` carries the request hash that makes a `requestId` replayable
+/** Reserve, draft and settle one direct run: a note request or explicit
+ * maintenance. `scope` carries the request hash that makes a `requestId` replayable
  * only with its exact request, and `changed` refuses any other use of it.
  * `build` makes the complete draft manifest from the pinned project; it runs
- * before the run is reserved, so a refused request starts nothing. Repairs
+ * before the run is reserved, so a refused request starts nothing. Maintenance runs
  * never log activity. The outcome is a busy notice, the
  * replayed or fresh result, or the review page of the retained draft set. */
 export async function submitDirectRun(store, { projectId, requestId, scope: requested, build, changed }, options) {
-  const scope = validateRunScope(requested), logging = !scope.repair, other = run => !isDeepStrictEqual(run.scope, scope);
+  const scope = validateRunScope(requested), logging = !isMaintenanceRun({ scope }), other = run => !isDeepStrictEqual(run.scope, scope);
   const read = context => readRunSnapshot(store, context).then(value => ({ ...value, project: context.project }));
   const initial = await withProject(store, projectId, read);
   if (initial.run && initial.run.id !== requestId) return busy(initial.run);

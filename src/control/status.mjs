@@ -1,5 +1,5 @@
 import { fail } from '../core/errors.mjs';
-import { validateRun, everyNoteSaved, runKind, isRepairRun } from '../core/run.mjs';
+import { validateRun, everyNoteSaved, runKind, isRepairRun, isLogLinksRun } from '../core/run.mjs';
 import { validateResult } from '../core/result.mjs';
 import { withProject, gateOptions } from '../storage/store.mjs';
 import { probeGate } from '../storage/gates.mjs';
@@ -104,6 +104,9 @@ function runRecovery(run, active) {
     // A worker can stop after the last durable saved receipt and before the
     // cleanup transition; the review page then offers Finish, and so does status.
     if (everyNoteSaved(run)) return RECOVERY.cleanup;
+    if (isLogLinksRun(run) && run.warnings.some(warning => CONFLICT_WARNINGS.includes(warning) ||
+        ['LOG_LINKS_CHANGED', 'LOG_LINKS_EVIDENCE', 'LIBRARY_REVIEW_CHANGED'].includes(warning)))
+      return 'The log or linked note evidence changed. Preserve both copies, offer Discard and preview the current links again before requesting a new decision.';
     if (run.warnings.some(warning => CONFLICT_WARNINGS.includes(warning))) return RECOVERY.conflicted(direct, isRepairRun(run));
     return direct ? RECOVERY.directSaving : RECOVERY.saving(kind);
   }

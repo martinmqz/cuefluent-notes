@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createProject } from '../src/core/settings.mjs';
 import { createRun, validateRun, replaceAttempt, assertAttempt, releaseAttempt, publishDrafts, readyForReview, beginSaving,
   markNoteSaved, completeSaving, skipDisposition, RUN_LIMITS, cleanupContext, advanceCleanup, clearCleanupAcknowledgment,
-  setNotePublication, setLogPublication } from '../src/core/run.mjs';
+  setNotePublication, setLogPublication, validateRunScope, isLogLinksRun, isMaintenanceRun, isRepairRun, runKind } from '../src/core/run.mjs';
 
 const options = { platform: 'posix' };
 const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002',
@@ -18,6 +18,87 @@ const active = changes => replaceAttempt(fresh(changes), ids[1], options);
 const draft = changes => ({ id: ids[3], target: '/notes/design.md', expectedHash: h('c'), hash: h('d'), summary: null, heading: null, byteLength: 100,
   binding: { root: '/notes', parent: [{ path: '/', device: '1', inode: '1' }, { path: '/notes', device: '1', inode: '2' }] }, ...changes });
 const error = (action, code = 'RUN_INVALID') => assert.throws(action, { code });
+const logScope = changes => ({ kind: 'direct', requestHash: h('a'), logLinks: {
+  proposal: h('b'), year: 2026, target: 'meetings/a.md', archiveFolder: 'archive/team', direction: 'archive', ...changes,
+} });
+const annualDraft = changes => draft({ target: '/notes/logs/2026.md', binding: { root: '/notes',
+  parent: [...draft().binding.parent, { path: '/notes/logs', device: '1', inode: '3' }] }, ...changes });
+
+test('log link scopes pin exactly one immutable proposal with portable paths in either direction', () => {
+  const input = logScope(), scope = validateRunScope(input);
+  input.logLinks.direction = 'restore';
+  assert(Object.isFrozen(scope.logLinks));
+  assert.equal(scope.logLinks.direction, 'archive');
+  assert.deepEqual(validateRunScope(input), input);
+  assert.equal(runKind({ scope }), 'log-links');
+  assert(isLogLinksRun({ scope }) && isMaintenanceRun({ scope }) && !isRepairRun({ scope }));
+  for (const boundary of [{ target: 'a'.repeat(2045) + '.md', archiveFolder: 'b'.repeat(2047) },
+    { archiveFolder: 'a', target: 'd/'.repeat(15) + 'n.markdown' }]) {
+    assert.deepEqual(validateRunScope(logScope(boundary)), logScope(boundary));
+  }
+  for (const change of [{ proposal: h('A') }, { year: 999 }, { year: 10000 }, { year: 2026.1 }, { year: '2026' },
+    { direction: 'move' }, { target: 'notes.txt' }, { target: '.md' }, { extra: null },
+    { archiveFolder: 'a/b', target: 'd/'.repeat(15) + 'n.markdown' },
+    { target: 'a'.repeat(2045) + '.md', archiveFolder: 'b'.repeat(2048) }]) {
+    error(() => validateRunScope(logScope(change)));
+  }
+  for (const name of ['', '/a.md', ' x.md', '../a.md', './a.md', 'd/../a.md', 'a//b.md', 'd\\a.md', 'c:/a.md',
+    'LoGs/a.md', 'x/lOgS/a.md', 'a. /b.md', '.git/a.md', 'd/NUL.md', 'a\u2028b.md', 'a'.repeat(2046) + '.md']) {
+    for (const key of ['target', 'archiveFolder']) error(() => validateRunScope(logScope({ [key]: name })));
+  }
+  error(() => validateRunScope({ ...scope, repair: h('d') }));
+  error(() => validateRunScope({ ...scope, kind: 'project' }));
+  error(() => validateRunScope({ ...scope, logLinks: { ...scope.logLinks, get direction() { assert.fail(); } } }));
+});
+
+test('only a log link run may publish its pinned existing changed annual log as one draft', () => {
+  const scope = logScope(), run = createRun(project({ saving: 'auto' }), [], { ...options, scope });
+  error(() => createRun(project(), selected(), { ...options, scope }));
+  error(() => createRun(project({ destination: { kind: 'file', path: '/notes/one.md' } }), [], { ...options, scope }));
+  assert.equal(skipDisposition(run, options).kind, 'preserve-input');
+  const publish = drafts => publishDrafts(replaceAttempt(run, ids[1], options), ids[1], drafts, options);
+  for (const drafts of [[], [draft()], [annualDraft(), draft({ id: ids[4] })], [annualDraft({ expectedHash: null })],
+    [annualDraft({ expectedHash: h('d') })], [annualDraft({ binding: draft().binding })],
+    [annualDraft({ target: '/notes/logs/2025.md' })], [annualDraft({ target: '/notes/Logs/2026.md' })]]) {
+    error(() => publish(drafts));
+  }
+  const published = publish([annualDraft()]);
+  assert.equal(published.phase, 'saving');
+  for (const other of [{ kind: 'direct', requestHash: h('a') }, { kind: 'direct', requestHash: h('a'), repair: h('b') }]) {
+    error(() => validateRun({ ...published, scope: other }, options));
+  }
+  error(() => validateRun({ ...published, scope: logScope({ year: 2027 }) }, options));
+});
+
+test('review and retry preserve the exact log draft without generating recursive activity', () => {
+  const settings = project({ activityLog: { enabled: true, timezone: 'UTC' } });
+  const run = createRun(settings, [], { ...options, scope: logScope({ direction: 'restore' }), id: ids[0] });
+  const descriptor = annualDraft(), event = { id: ids[4], savedAt: '2026-10-22T01:00:00.000Z' };
+  error(() => validateRun({ ...run, logging: { ...descriptor.binding, seriesId: 'synthetic', timezone: 'UTC' } }, options));
+  const published = publishDrafts(replaceAttempt(run, ids[1], options), ids[1], [descriptor], options);
+  const waiting = readyForReview(published, ids[1], options);
+  assert.equal(skipDisposition(waiting, options).kind, 'preserve-input');
+  const saving = beginSaving(replaceAttempt(waiting, ids[2], options), ids[2], options);
+  const note = { schema: 1, runId: run.id, draftId: descriptor.id, ...descriptor.binding, relative: 'logs/2026.md',
+    expectedHash: descriptor.expectedHash, hash: descriptor.hash, bytes: descriptor.byteLength,
+    original: { device: '1', inode: '4', metadata: h('a') }, stage: null, capture: null };
+  error(() => setNotePublication(saving, ids[2], note, { ...options, event }));
+  error(() => markNoteSaved(saving, ids[2], descriptor.id, { ...options, event }));
+  error(() => markNoteSaved(saving, ids[2], descriptor.id, { ...options, event, changed: false }));
+  const retry = replaceAttempt(setNotePublication(saving, ids[2], note, options), ids[4], options);
+  assert.deepEqual(retry.drafts, waiting.drafts);
+  assert.deepEqual(retry.scope, run.scope);
+  error(() => markNoteSaved(retry, ids[2], descriptor.id, options), 'RUN_ATTEMPT_STALE');
+  const saved = markNoteSaved(retry, ids[4], descriptor.id, options);
+  error(() => validateRun({ ...saved, logEvents: [{ ...event, draftId: descriptor.id, confirmed: false, failure: null }] }, options));
+  const replay = markNoteSaved(saved, ids[4], descriptor.id, options);
+  assert.deepEqual(replay, saved);
+  const done = releaseAttempt(completeSaving(replay, ids[4], options), ids[4], options);
+  assert.equal(skipDisposition(done, options).kind, 'finish-cleanup');
+  assert.deepEqual(done.logEvents, []);
+  assert.equal(done.publication, null);
+  assert.equal(done.logPublication, null);
+});
 
 test('note and log publication identities can be recorded once but never replaced or cleared', () => {
   const original = { device: '1', inode: '3', metadata: h('a') }, stage = { device: '1', inode: '4' }, capture = { device: '1', inode: '5' };
@@ -232,6 +313,13 @@ test('Windows destination containment and reserved paths use case-insensitive se
     assert.throws(() => publishDrafts(run, ids[1], [draft({ target })], win));
   }
   error(() => publishDrafts(run, ids[1], [draft({ target: 'D:\\Notes\\design.md' }), draft({ id: ids[4], target: 'd:\\notes\\DESIGN.md' })], win));
+  const links = replaceAttempt(createRun(pinned, [], { ...win, scope: logScope() }), ids[1], win);
+  const parent = [...binding.parent, { path: 'D:\\Notes\\logs', device: '1', inode: '3' }];
+  const annual = draft({ target: 'D:\\Notes\\logs\\2026.md', binding: { ...binding, parent } });
+  assert.equal(publishDrafts(links, ids[1], [annual], win).phase, 'review');
+  error(() => publishDrafts(links, ids[1], [{ ...annual, target: 'D:\\Notes\\Logs\\2026.md' }], win));
+  const mismatched = parent.with(1, { ...parent[1], path: 'D:\\NOTES' });
+  error(() => publishDrafts(links, ids[1], [{ ...annual, binding: { ...binding, parent: mismatched } }], win));
 });
 
 test('run metadata rejects accessor fields without evaluating them', () => {

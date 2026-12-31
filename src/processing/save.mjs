@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fail } from '../core/errors.mjs';
-import { setNotePublication, markNoteSaved, completeSaving, isRepairRun } from '../core/run.mjs';
+import { setNotePublication, markNoteSaved, completeSaving, isLogLinksRun, isMaintenanceRun } from '../core/run.mjs';
+import { guardLogLinks } from './log-links.mjs';
 import { withAttemptWriter } from '../storage/attempts.mjs';
 import { readSnapshot, syncDirectory, hashBytes } from '../storage/files.mjs';
 import { assertChain, pinDirectory, inspectAncestors, fileIdentity, lstatOrNull } from '../storage/paths.mjs';
@@ -66,11 +67,12 @@ export async function saveRunNotes(store, owner, { readDraft = readPrivateDraft,
         await persist(markNoteSaved(run, owner.attemptId, draft.id, { changed: false }));
         return { done: false };
       }
+      const note = run.publication?.note ?? await prepareNotePublication(pin, relative, bytes, { runId: run.id, draftId: draft.id,
+        expectedHash: draft.expectedHash, hash: draft.hash, expectedParentChain: parent });
+      const guard = isLogLinksRun(run) ? await guardLogLinks(store, run, pin, note, bytes) : null;
       if (!run.publication) {
-        const note = await prepareNotePublication(pin, relative, bytes, { runId: run.id, draftId: draft.id,
-          expectedHash: draft.expectedHash, hash: draft.hash, expectedParentChain: parent });
-        // A metadata repair is no activity: it leaves no log event to flush.
-        const event = run.settings.activityLog.enabled && !isRepairRun(run) && draft.expectedHash !== draft.hash ? { id: randomUUID(), savedAt: new Date().toISOString() } : null;
+        // Maintenance must not generate a recursive log event.
+        const event = run.settings.activityLog.enabled && !isMaintenanceRun(run) && draft.expectedHash !== draft.hash ? { id: randomUUID(), savedAt: new Date().toISOString() } : null;
         await persist(setNotePublication(run, owner.attemptId, note, { event }));
       } else if (run.publication.event) {
         const outcome = await inspectPublicationOutcome(pin, run.publication.note);
@@ -80,7 +82,8 @@ export async function saveRunNotes(store, owner, { readDraft = readPrivateDraft,
           { event: { ...run.publication.event, savedAt: new Date().toISOString() } }));
       }
       const outcome = await publishNotePublication(pin, run.publication.note, bytes, {
-        beforePublish: context.assertCurrent,
+        reconcileOnly: guard?.reconcileOnly,
+        beforePublish: guard?.verify ? async () => { await context.assertCurrent(); await guard.verify(); } : context.assertCurrent,
         persistIntent: note => persist(setNotePublication(run, owner.attemptId, note, { event: run.publication.event })),
       });
       await persist(markNoteSaved(run, owner.attemptId, draft.id, { changed: outcome.changed }));

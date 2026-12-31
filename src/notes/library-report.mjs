@@ -191,6 +191,7 @@ export function buildLibraryReport(scan, scope, decisions, single) {
     !file.analysis.gaps.length && !graph.byName.get(file.name).duplicateIds).map(file => [file.name, file.hash]));
   if (['out-of-scope', 'unavailable'].includes(coverage.logs.state)) {
     graph.totals.logReferences = graph.totals.logUnresolved = null;
+    if (scan.archive) graph.totals.logArchived = graph.totals.logUnchecked = null;
     for (const relations of [graph.totals, ...graph.byName.values()]) {
       relations.incoming.logs = relations.possibleIncoming.logs = null;
     }

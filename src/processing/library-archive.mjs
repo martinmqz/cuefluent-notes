@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fail } from '../core/errors.mjs';
 import { analyzeLibraryNote } from '../notes/library-analysis.mjs';
 import { NOTE_PROFILE } from '../notes/profile.mjs';
-import { targetKey } from '../processing/workspace.mjs';
+import { targetKey } from './workspace.mjs';
 import { hashBytes, readSnapshot } from '../storage/files.mjs';
 import { assertChain, assertRegularFile, fileIdentity, inspectAncestors, isWithin,
   lstatOrNull, pinDirectory, relativePath, sameIdentity } from '../storage/paths.mjs';
@@ -34,7 +34,7 @@ async function overlaps(folders, { kind, path: reserved }) {
 
 // Only the explicit request supplies filesystem names. Never enumerate an
 // archive, resolve a path from note text or follow a link in the archive.
-async function observe(pin, name) {
+export async function observe(pin, name) {
   const location = relativePath(pin, name), parent = path.dirname(location);
   try {
     const chain = await inspectAncestors(parent, { allowMissing: true });
@@ -84,7 +84,7 @@ export async function inspectArchive(project, scope, store, settings, budget) {
   const blocked = await boundary();
   if (blocked === 'overlap') fail('LIBRARY_REVIEW_ARGUMENT', 'Choose a separate archive outside note destinations and private storage.');
 
-  const targets = new Map(), versions = new Map(), reasons = new Set(), unavailable = [];
+  const targets = new Map(), hashes = new Map(), versions = new Map(), reasons = new Set(), unavailable = [];
   let bytes = budget.bytes;
   async function inspect(name, index) {
     if (blocked) return { reason: blocked };
@@ -121,6 +121,7 @@ export async function inspectArchive(project, scope, store, settings, budget) {
     observations.push([name, versions.get(name), hash, reason]);
     if (reason) { reasons.add(reason); unavailable.push(index); }
     const status = analysis ? 'read' : reason === 'missing' ? 'missing' : 'unavailable';
+    if (analysis) hashes.set(name, hash);
     targets.set(name, { kind: 'archive', index, status, analysis });
   }
   const total = targets.size, inspected = total - unavailable.length;
@@ -135,5 +136,5 @@ export async function inspectArchive(project, scope, store, settings, budget) {
     // A short name can acquire a new meaning without changing settings.
     return await boundary() === blocked;
   }
-  return { targets, coverage, fingerprint: hashBytes(JSON.stringify(observations)), verify };
+  return { targets, hashes, coverage, fingerprint: hashBytes(JSON.stringify(observations)), verify };
 }

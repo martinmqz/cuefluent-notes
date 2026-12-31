@@ -11,6 +11,7 @@ import { readPendingSetup } from './setup.mjs';
 import { checkNotes } from './doctor.mjs';
 import { LIBRARY_REVIEW_SCHEMA, reviewLibrary } from './library-review.mjs';
 import { reviewRun, decideRun, REVIEW_PAGE_BYTES } from './review.mjs';
+import { previewLogLinks, applyLogLinks } from './log-links.mjs';
 import { submitDirectRun } from './direct-run.mjs';
 import { previewRepair, repairNotes, validateRepairs, REPAIR_BATCH } from './repair.mjs';
 import { DIRECT_NOTE_BYTES, manifestFor } from './direct-draft.mjs';
@@ -35,6 +36,11 @@ const summary = workspaceSchema('draft_note').summary;
 const checkCursor = { type: 'string', maxLength: 69, pattern: CHECK_CURSOR_PATTERN, description: 'The next value of the previous page of the same project check, never together with target. A check whose notes changed in between is refused; restart it without a cursor.' };
 const sources = workspaceSchema('draft_note').sources;
 const proposal = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'The proposal returned by cuefluent_preview_repair for exactly these repairs.' };
+const logPath = { type: 'string', minLength: 1, maxLength: 2048 };
+const logLinks = { projectId, year: { type: 'integer', minimum: 1000, maximum: 9999 },
+  target: { ...logPath, description: 'Exact Markdown path relative to the notes directory, also present under archiveFolder.' },
+  archiveFolder: { ...logPath, description: 'Separate sibling archive folder relative to the parent of the notes directory.' },
+  direction: { type: 'string', enum: ['archive', 'restore'] } };
 const repairCursor = { type: 'string', maxLength: 78, pattern: REPAIR_CURSOR_PATTERN, description: 'The next value of the previous page of the same preview. A preview whose notes or repairs changed in between is refused; preview again without a cursor.' };
 const repairs = { type: 'array', minItems: 1, maxItems: REPAIR_BATCH.targets,
   description: 'The selected notes in order, each with its typed operations. Sources are named by the index and aliases by the heading line that cuefluent_check_notes reported for the inspected note.',
@@ -67,11 +73,15 @@ export const DIRECT_NOTE_TOOLS = freezeData([
     schema({ projectId, repairs, cursor: repairCursor }, ['projectId', 'repairs']), true),
   definition('cuefluent_repair_notes', 'Apply one previewed batch of metadata repairs after the user asked for exactly these repairs. Pass the proposal from cuefluent_preview_repair, the same repairs and a fresh UUID requestId; reuse that requestId only to retry the identical batch. The candidates are built again and must match the proposal: changed notes or selections, and a batch with a refused note, are refused before anything is retained. The project\'s saving mode applies. Review mode returns the change list for the Save, Discard or Keep pending decision, relayed with cuefluent_save_note or cuefluent_skip_note and the returned revision. Automatic mode saves at once, so the preview is the only look before saving: do not imply a later confirmation. Repaired notes keep their id, created, updated and writer version, and no activity log entry is written. One call is one batch and one run; deferred notes need their own preview, proposal and requestId, started only after this batch is settled. A check, a preview or an earlier approval never authorizes this call.',
     schema({ projectId, requestId: runId, proposal, repairs })),
+  definition('cuefluent_preview_log_links', 'With explicit permission for this annual log, note and archived copy, preview redirecting or restoring only the matching writer links. Both copies must exist and be identical. Show the complete line list and both hrefs. No writes, run, copy or removal.',
+    schema(logLinks), true),
+  definition('cuefluent_relocate_log_links', 'Only after the user approved the exact log link preview, repeat its inputs with its proposal and a fresh UUID requestId. Reuse that ID only for an identical retry. Upgrade every writer sharing this log first. Automatic saving applies immediately. In review mode show all changes and relay Save, Discard or Keep pending with the reviewed revision. Only the selected log hrefs change. Neither copy is moved or removed.',
+    schema({ ...logLinks, proposal: expectedHash, requestId: runId })),
   definition('cuefluent_create_note', `Create one new note from complete Markdown content you prepared for an explicit user request. Check for suitable existing notes first; use cuefluent_read_note and cuefluent_update_note to amend one. Use user-authorized context, supplied material, or task results. No tracked chat or queued input is needed. Supply a fresh UUID requestId for each request and reuse it with identical arguments on retries. ${REVIEW_FLOW} ${SIZE_REFUSAL} The target must be absent. Content must have a topic H1 and useful H2 sections, without Cuefluent metadata.`,
     schema({ projectId, requestId: runId, target, content, summary, sources }, ['projectId', 'requestId', 'target', 'content', 'summary'])),
   definition('cuefluent_update_note', `Update an existing note from complete reconciled Markdown prepared for an explicit user request. Read the note with cuefluent_read_note first and pass the exact whole-file hash it returned as expectedHash; a changed original is refused. Originals with more than 128 KiB outside the metadata block or more than 192 KiB total are refused. ${SIZE_REFUSAL} Preserve useful existing content, aliases and facts; the writer retains metadata. A changed or missing original is a conflict, never a new note or a forced overwrite. Supply a fresh UUID requestId; reuse identical arguments on retries. ${REVIEW_FLOW} No tracking, transcript read or queue processing is needed.`,
     schema({ projectId, requestId: runId, target, expectedHash, content, summary, sources }, ['projectId', 'requestId', 'target', 'expectedHash', 'content', 'summary'])),
-  definition('cuefluent_review_note', 'Read the content-only preview of a pending direct or queued draft set, or the change list of a pending metadata repair (in changes, never note content), or the latest outcome, by projectId and runId. Returns the immutable revision a decision must cite, the destination of every draft, the exact choices to offer, and bounded pages: follow next.draft, next.part and next.start until next is null. Concatenate content pieces for each draft into its Markdown preview; concatenate sourceContent pieces separately and show all proposed sources alongside the preview before asking. The Markdown preview omits Cuefluent metadata and search-alias comments; hash identifies the complete private draft used for saving. No model, source synchronization, or save is started.',
+  definition('cuefluent_review_note', 'Read the content-only preview of a pending direct or queued draft set, or the change list of a pending metadata repair or log link change (in changes, never note content), or the latest outcome, by projectId and runId. Returns the immutable revision a decision must cite, the destination of every draft, the exact choices to offer, and bounded pages: follow next.draft, next.part and next.start until next is null. Concatenate content pieces for each draft into its Markdown preview; concatenate sourceContent pieces separately and show all proposed sources alongside the preview before asking. The Markdown preview omits Cuefluent metadata and search-alias comments; hash identifies the complete private draft used for saving. No model, source synchronization, or save is started.',
     schema({ projectId, runId, draft: { type: 'integer', minimum: 0, maximum: 1023 }, part: { type: 'string', enum: ['content', 'sources', 'changes'] }, start: { type: 'integer', minimum: 0, maximum: Math.max(NOTE_PROFILE.fileBytes, WORKSPACE_LIMITS.changeBytes) } }, ['projectId', 'runId']), true),
   definition('cuefluent_save_note', 'Publish the exact reviewed draft set after the user chose Save in this chat, or retry its interrupted save. Pass the projectId, runId and revision from the review; a changed revision is refused. A direct draft saves in this call; a queued set starts its save and status reports progress. Never call this without the user\'s decision or to bypass review mode.',
     schema({ projectId, runId, revision })),
@@ -173,6 +183,8 @@ export function createDirectNoteTools({ store, client, skillVersion, launchProce
     if (['cuefluent_list_notes', 'cuefluent_read_note'].includes(name)) return inspectNotes(store, name, input, skillVersion);
     if (name === 'cuefluent_check_notes') return checkNotes(store, input, { skillVersion });
     if (name === 'cuefluent_preview_repair') return previewRepair(store, input, { skillVersion });
+    if (name === 'cuefluent_preview_log_links') return previewLogLinks(store, input);
+    if (name === 'cuefluent_relocate_log_links') return applyLogLinks(store, input, options);
     if (name === 'cuefluent_repair_notes') return repairNotes(store, input, options);
     if (['cuefluent_create_note', 'cuefluent_update_note'].includes(name)) return create(store, input, options);
     if (name === 'cuefluent_review_note') return reviewRun(store, input);

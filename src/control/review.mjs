@@ -1,14 +1,16 @@
 import { fail } from '../core/errors.mjs';
 import path from 'node:path';
-import { runRevision, everyNoteSaved, isRepairRun, runKind } from '../core/run.mjs';
+import { runRevision, everyNoteSaved, isMaintenanceRun, isLogLinksRun, runKind } from '../core/run.mjs';
 import { inspectDraftArtifacts } from '../storage/draft-artifacts.mjs';
 import { withProject } from '../storage/store.mjs';
 import { ownDirectAttempt, launchOwnedAttempt } from '../storage/attempts.mjs';
 import { reviewNoteContent } from '../notes/validate.mjs';
 import { inspectMetadata, serializeSources } from '../notes/metadata.mjs';
+import { relocateLogLinks } from '../logs/index.mjs';
 import { describeRepair, serializeRepair } from '../notes/repair.mjs';
 import { NOTE_PROFILE } from '../notes/profile.mjs';
 import { readSnapshot } from '../storage/files.mjs';
+import { readPublicationSource } from '../storage/note-writer.mjs';
 import { pinDirectory } from '../storage/paths.mjs';
 import { readPrivateDraft } from '../processing/save.mjs';
 import { runProcessingWork } from '../processing/worker.mjs';
@@ -73,16 +75,27 @@ function pageEntry(run, draft, index, content, start, end, part = 'content') {
     ...(part === 'sources' ? { part, sourceScope: 'all-proposed', sourceContent: piece, content: '' } : part === 'changes' ? { part, changes: piece, content: '' } : { content: piece }) };
 }
 
-/** The change list of one repair draft, read from the note as it is now and the
+/** The change list of one maintenance draft, read from the note as it is now and the
  * retained candidate. A note that already holds the candidate is `saved`, and one
  * that is no longer the inspected original is `changed`: saving it is refused. */
-async function repairChanges(draft, candidate) {
+async function maintenanceChanges(run, draft, candidate) {
   let original = null;
   try {
     const pin = await pinDirectory(draft.binding.root);
-    original = await readSnapshot(pin, path.relative(pin.root, draft.target).split(path.sep).join('/'), { maxBytes: NOTE_PROFILE.fileBytes, missing: true });
+    if (isLogLinksRun(run) && run.publication) {
+      const source = await readPublicationSource(pin, run.publication.note);
+      if (source.status !== 'unapplied') return { text: serializeRepair({ unavailable: 'saved' }), reset: true };
+      original = { bytes: source.bytes, hash: run.publication.note.expectedHash };
+    } else {
+      original = await readSnapshot(pin, path.relative(pin.root, draft.target).split(path.sep).join('/'), { maxBytes: NOTE_PROFILE.fileBytes, missing: true });
+    }
   } catch (error) { if (typeof error?.code !== 'string') throw error; }
   if (original?.hash !== draft.expectedHash) return { text: serializeRepair({ unavailable: original?.hash === draft.hash ? 'saved' : 'changed' }), reset: true };
+  if (isLogLinksRun(run)) {
+    const { bytes, lines, before, after } = relocateLogLinks(original.bytes, run.scope.logLinks);
+    if (!bytes.equals(candidate)) fail('DRAFT_CHANGED', 'The retained log change differs from the exact transformation.');
+    return serializeRepair({ lines, before, after });
+  }
   return serializeRepair(describeRepair(original.bytes, candidate));
 }
 
@@ -128,7 +141,7 @@ async function fillPage(page, run, first, offset, firstPart, partsOf) {
 
 /** Content-only Markdown and separately identified proposed source metadata, in
  * bounded pages with the immutable revision every decision must cite. Source JSON
- * is never part of the temporary Markdown approval file. A metadata repair is
+ * is never part of the temporary Markdown approval file. Maintenance is
  * shown as its change list instead; the note bodies it leaves alone are not sent.
  * Read-only: no model, synchronization or save is started. */
 export async function reviewRun(store, { projectId, runId, draft: first = 0, start: offset = 0, part: firstPart = 'content' }) {
@@ -137,8 +150,8 @@ export async function reviewRun(store, { projectId, runId, draft: first = 0, sta
   const held = await withProject(store, projectId, async context => {
     const located = locateRun(await readRunSnapshot(store, context), runId);
     if (located.result) return located;
-    const { run } = located, repair = isRepairRun(run);
-    if (firstPart === 'changes' && !repair) invalid('Only a metadata repair has a change list to review.');
+    const { run } = located, maintenance = isMaintenanceRun(run);
+    if (firstPart === 'changes' && !maintenance) invalid('Only maintenance has a change list to review.');
     const page = { state: run.phase === 'review' ? 'review' : 'interrupted', projectId: run.projectId, runId: run.id, kind: runKind(run), phase: run.phase,
       revision: runRevision(run), draftCount: run.drafts.length, savedCount: run.saved.length, choices: decisionChoices(run, { retained: await retainedComplete(store, run) }), drafts: [], next: null,
       warnings: run.warnings.slice(0, PAGE_WARNINGS), warningsTruncated: run.warnings.length > PAGE_WARNINGS };
@@ -147,7 +160,7 @@ export async function reviewRun(store, { projectId, runId, draft: first = 0, sta
       return { result: page };
     }
     if (first >= run.drafts.length) invalid('The requested draft index is beyond this draft set.');
-    if (repair) return { page, run };
+    if (maintenance) return { page, run };
     return { result: await fillPage(page, run, first, offset, firstPart, async draft => {
       const bytes = await readPrivateDraft(store, context.directory, run, draft), metadata = inspectMetadata(bytes);
       if (metadata.status === 'invalid') fail('NOTE_METADATA_INVALID', 'Malformed metadata cannot be hidden in a review.');
@@ -161,10 +174,10 @@ export async function reviewRun(store, { projectId, runId, draft: first = 0, sta
     // Another connection may finish the run between reads; never mix revisions.
     const candidate = await withProject(store, projectId, async context => {
       const current = locateRun(await readRunSnapshot(store, context), runId);
-      if (current.result || runRevision(current.run) !== held.page.revision) fail('REVIEW_RUN_CHANGED', 'The repair run changed while its page was being read. Review it again.');
+      if (current.result || runRevision(current.run) !== held.page.revision) fail('REVIEW_RUN_CHANGED', 'The maintenance run changed while its page was being read. Review it again.');
       return readPrivateDraft(store, context.directory, current.run, draft);
     });
-    return repairChanges(draft, candidate);
+    return maintenanceChanges(held.run, draft, candidate);
   }]]);
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAnnualLog, inspectAnnualLog, inspectLogSeries, appendLogEntry, queryLogEntries } from '../../src/logs/index.mjs';
+import { createAnnualLog, inspectAnnualLog, inspectLogSeries, appendLogEntry, queryLogEntries, relocateLogLinks } from '../../src/logs/index.mjs';
 import { inspectMetadata, validateNote } from '../../src/notes/index.mjs';
 
 const options = { year: 2026, seriesId: 'synthetic-series', timezone: 'America/Los_Angeles' };
@@ -123,6 +123,84 @@ test('code examples never acknowledge an event, and active malformed/duplicate m
   assert.equal(inspectAnnualLog(edited, options).unrecognizedEntries, 1);
   assert.throws(() => inspectLogSeries([{ year: 2026, bytes: edited }]), { code: 'LOG_ENTRY_INVALID' });
   assert.throws(() => append(edited, 2), { code: 'LOG_INVALID' });
+});
+
+test('archive and inverse change only marked primary hrefs across months and projects, preserving all other bytes', () => {
+  const target = 'meetings/é ](demo) #%.MD', archiveFolder = 'archive 1/é!';
+  const args = { year: 2026, target, archiveFolder, direction: 'archive' };
+  const before = '../meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD', after = '../../archive%201/%C3%A9%21/meetings/%C3%A9%20%5D%28demo%29%20%23%25.MD';
+  const first = append(create({ expandedMetadata: true }), 1, { target, heading: 'Keep | this', summary: 'Edited' });
+  const other = append(first, 2, { target: 'other/é ](demo) #%.MD' });
+  const both = append(other, 3, { target, projectId: 'other', savedAt: '2026-08-10T15:00:00Z', action: 'updated' });
+  const example = first.toString().split('\n').find(line => line.startsWith('- 2026-'));
+  const edited = both.toString().replace('Edited', `Manual | [same](${before}) and [other](${after})`);
+  const source = `\ufeff${edited}\n${example.split(' <!--')[0]}\n\n~~~\n${example}\n~~~\n\n## My notes\n\n[Manual](${before})\n`.replaceAll('\n', '\r\n');
+  const original = Buffer.from(source), entries = queryLogEntries(original, { ...options, target }).entries;
+  const lines = entries.map(entry => entry.line).sort((a, b) => a - b);
+  assert.equal(lines.length, 2);
+  const expected = source.split('\r\n');
+  for (const line of lines) expected[line - 1] = expected[line - 1].replace(before, after);
+  const moved = relocateLogLinks(original, args);
+  assert.deepEqual(moved, { bytes: Buffer.from(expected.join('\r\n')), lines, before, after });
+  assert.deepEqual(original, Buffer.from(source));
+  assert.deepEqual(queryLogEntries(moved.bytes, { ...options, target }).entries, entries.map(entry => ({ ...entry, archivePath: `${archiveFolder}/${target}` })));
+  assert.deepEqual(relocateLogLinks(moved.bytes, args), { ...moved, lines: [] });
+  assert.deepEqual(relocateLogLinks(moved.bytes, { ...args, direction: 'restore' }), { bytes: original, lines, before: after, after: before });
+});
+
+test('archived markers retain retry, ordinary append, cursor and historical target semantics', () => {
+  const target = event().target, args = { year: 2026, target, archiveFolder: 'history', direction: 'archive' };
+  const bytes = append(append(create()), 2, { target: 'other.md' });
+  const cursor = queryLogEntries(bytes, { ...options, limit: 1 }).nextCursor;
+  const moved = relocateLogLinks(bytes, args);
+  assert.throws(() => queryLogEntries(moved.bytes, { ...options, cursor }), { code: 'LOG_CURSOR_CHANGED' });
+  assert.deepEqual(inspectLogSeries([{ year: 2026, bytes: moved.bytes }]), { seriesId: options.seriesId, timezone: options.timezone, years: [2026] });
+  assert.deepEqual(appendLogEntry(moved.bytes, event(), options), { changed: false, bytes: moved.bytes, eventId: eventId(1) });
+  const added = append(moved.bytes, 3, { target: 'new.md', archivePath: 'history/new.md' });
+  assert.equal(queryLogEntries(added, { ...options, target: 'new.md' }).entries[0].archivePath, undefined);
+  assert.equal(queryLogEntries(added, { ...options, target: `history/${target}` }).entries.length, 0);
+  assert.deepEqual(relocateLogLinks(added, { ...args, direction: 'restore', archiveFolder: 'different' }).bytes, added);
+  for (const name of [moved.after, `../history/${target}`]) {
+    assert.throws(() => append(added, 4, { target: name }), { code: 'LOG_ARGUMENT' });
+    assert.throws(() => queryLogEntries(added, { ...options, target: name }), { code: 'LOG_ARGUMENT' });
+  }
+});
+
+test('unsafe paths, noncanonical archive labels or hrefs and ambiguous marked links cannot be relocated', () => {
+  const target = event().target, args = { year: 2026, target, archiveFolder: 'history', direction: 'archive' };
+  const bytes = append(create()), text = bytes.toString();
+  const label = String.raw`knowledge\-base\/topic\.md`;
+  const moved = relocateLogLinks(bytes, args);
+  for (const archiveFolder of ['', '../history', 'logs', 'History/.git', '.trash', 'NUL', 'x./folder', '//share', 'C:\\history', 'a'.repeat(2049)]) {
+    assert.throws(() => relocateLogLinks(bytes, { ...args, archiveFolder }), { code: 'LOG_ARGUMENT' });
+  }
+  for (const change of [{ target: '../x.md' }, { target: 'logs/2026.md' }, { direction: 'move' }, { target: 'x'.repeat(2045) + '.md', archiveFolder: 'z'.repeat(2048) }]) {
+    assert.throws(() => relocateLogLinks(bytes, { ...args, ...change }), { code: 'LOG_ARGUMENT' });
+  }
+  for (const replacement of ['manually relabeled', target, `decoy](../different.md)[${label}`]) {
+    const edited = text.replace(label, replacement);
+    assert.throws(() => relocateLogLinks(edited, args), { code: 'LOG_ENTRY_INVALID', file: '2026.md', line: moved.lines[0] });
+    const malformed = moved.bytes.toString().replace(label, replacement);
+    assert.equal(inspectAnnualLog(malformed, options).unrecognizedEntries, 1);
+  }
+  const extra = text.replace(`(${moved.before})`, `(${moved.before})[decoy](../different.md)`);
+  assert.throws(() => relocateLogLinks(extra, args), { code: 'LOG_ENTRY_INVALID' });
+  for (const path of ['../../history/other.md', `../../${target}`, `../../../history/${target}`, `../../%68istory/${target}`,
+    `../../history%2F${target}`, `../../history/%2E%2E/${target}`, `../../%FF/${target}`, `../../logs/${target}`, `../../history/${target}#extra`]) {
+    const edited = moved.bytes.toString().replace(moved.after, path);
+    assert.throws(() => inspectLogSeries([{ year: 2026, bytes: edited }]), { code: 'LOG_ENTRY_INVALID' });
+    assert.throws(() => relocateLogLinks(edited, args), { code: 'LOG_ENTRY_INVALID' });
+  }
+  const ambiguous = append(moved.bytes, 2);
+  for (const direction of ['archive', 'restore']) assert.throws(() => relocateLogLinks(ambiguous, { ...args, direction }), { code: 'LOG_ENTRY_INVALID' });
+});
+
+test('archive expansion cannot turn a valid annual log into an oversized note', () => {
+  const source = append(create()).toString(), line = source.split('\n').find(value => value.startsWith('- 2026-'));
+  const repeated = source.replace(line, Array.from({ length: 600 }, (_, index) => line.replace(eventId(1), eventId(index))).join('\n'));
+  assert.equal(inspectAnnualLog(repeated, options).entryCount, 600);
+  const args = { year: 2026, target: event().target, archiveFolder: '録'.repeat(2000), direction: 'archive' };
+  assert.throws(() => relocateLogLinks(repeated, args), { code: 'LOG_NOTE_INVALID' });
 });
 
 test('recent/date/note/project queries are bounded, stable, read-only and hash-bound across manual edits', () => {

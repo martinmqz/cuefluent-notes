@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { appendLogEntry, createAnnualLog } from '../../src/logs/index.mjs';
 import { compareReferences } from '../../src/notes/consolidation-references.mjs';
 import { analyzeLibraryNote, resolveLibraryReference } from '../../src/notes/library-analysis.mjs';
 import { buildLibraryGraph } from '../../src/notes/library-graph.mjs';
+import { buildLibraryReport } from '../../src/notes/library-report.mjs';
 import { createGeneratedNote } from '../../src/notes/metadata.mjs';
+import { NOTE_PROFILE } from '../../src/notes/profile.mjs';
 
 const archive = new Map([
   ['old/team/Release #1.md', { kind: 'archive', index: 0, status: 'read', analysis: analyzeLibraryNote(
@@ -49,6 +52,8 @@ test('inventory verifies selected references without adding archive peers, follo
   const files = [guide, privateNote, log, hiddenLog];
   const plain = buildLibraryGraph(files);
   assert.equal(plain.totals.outgoing.archived, undefined);
+  assert.equal(plain.totals.logArchived, undefined);
+  assert.equal(plain.totals.logUnchecked, undefined);
   assert.equal(plain.totals.unresolvedReferences, 8);
   const { byName, totals } = buildLibraryGraph(files, new Set(['guide.md']), archive);
   assert.deepEqual([...byName.keys()], ['guide.md', 'history.md']);
@@ -68,6 +73,76 @@ test('inventory verifies selected references without adding archive peers, follo
   assert.deepEqual(row.details.filter(item => item.kind === 'unchecked').map(item => [item.reason, item.archiveIndex]),
     [['unavailable', 2]]);
   assert.doesNotMatch(JSON.stringify(row), /Release|Restricted|team|Private|oldcode|relatedLine/);
+
+  const withLogs = buildLibraryGraph(files, new Set(['guide.md']), archive, 'complete');
+  assert.equal(withLogs.totals.logArchived, 1);
+  assert.equal(withLogs.totals.logUnchecked, 0);
+  assert.equal(withLogs.totals.logUnresolved, 0);
+  assert.equal(withLogs.totals.unresolvedReferences, 4);
+  assert.deepEqual(withLogs.byName, byName);
+  assert.deepEqual(withLogs.totals.outgoing, totals.outgoing);
+});
+
+test('protected log links use the explicit archive without revealing entries or adding active dependencies', () => {
+  const options = { year: 2026, seriesId: 'series', timezone: 'UTC' };
+  const bytes = createAnnualLog({ ...options, noteId: 'annual',
+    createdAt: '2026-01-01T00:00:00Z', skillVersion: '0.30.0' });
+  const saved = appendLogEntry(bytes, { eventId: '12345678-1234-4123-8123-123456789012', projectId: 'synthetic',
+    savedAt: '2026-01-02T00:00:00Z', action: 'created', target: 'team/Release #1.md', summary: 'Private entry' }, options);
+  const relocated = saved.bytes.toString().replace('](../team/', '](../../old/team/');
+  const log = { name: 'logs/2026.md', kind: 'log', selected: false, status: 'read', bytes: Buffer.from(relocated +
+    '\n## Personal entries\n\n[active](../guide.md) [jump](../../' + target + '#sign-off-1)\n' +
+    '[bad](../../' + target + '#missing) [gone](../../old/team/gone.md) [unchecked](../../old/team/unsafe.md)\n' +
+    '[outside](../../unapproved/Release%20%231.md) [extra ascent](../../../' + target + ')\n') };
+  const guide = { name: 'guide.md', kind: 'note', selected: true, status: 'read', bytes: Buffer.from('# Guide\n## Evidence\nReady.\n') };
+  function report(state, approved) {
+    const logs = state !== 'out-of-scope', coverage = state => ({ state, reasons: [] });
+    return buildLibraryReport({
+      files: ['complete', 'partial'].includes(state) ? [guide, log] : [guide], archive: approved,
+      coverage: { selection: coverage('complete'), dependencies: coverage('complete'), logs: coverage(state),
+        ...(approved ? { archive: coverage('partial') } : {}) }, blockedNames: [], directoryNames: [],
+    }, { logs }, [], false);
+  }
+  const unapproved = report('complete');
+  assert.equal(unapproved.relations.logUnresolved, 7);
+  assert.equal(unapproved.relations.logArchived, undefined);
+  for (const state of ['complete', 'partial']) {
+    const result = report(state, archive);
+    assert.equal(result.uncheckedDependencies, state === 'partial');
+    const { relations } = result;
+    assert.equal(relations.logArchived, 2);
+    assert.equal(relations.logUnchecked, 1);
+    assert.equal(relations.logUnresolved, 4);
+    assert.equal(relations.unresolvedReferences, 4);
+    assert.equal(relations.logReferences, 1);
+    assert.equal(relations.incoming.logs, 1);
+    assert.equal(relations.outgoing.archived, 0);
+    assert.equal(relations.outgoing.unchecked, 0);
+    assert.equal(relations.outgoing.resolved, 0);
+    assert.equal(relations.possibleIncoming.occurrences, 0);
+    assert.equal(result.notes.length, 1);
+    assert.deepEqual(result.notes[0].relations.details, []);
+    assert.doesNotMatch(JSON.stringify(result), /archiveIndex|logs\/|annual|Personal entries|Private entry|Release|Restricted|unapproved|sign-off/);
+  }
+  for (const state of ['unavailable', 'out-of-scope']) {
+    const { relations } = report(state, archive);
+    assert.equal(relations.logArchived, null);
+    assert.equal(relations.logUnchecked, null);
+    assert.equal(relations.logUnresolved, null);
+  }
+});
+
+test('a graph limit leaves counts partial and never counts unvisited protected links', () => {
+  const log = { ...file('logs/annual.md', '[old](../../' + target + ')'), kind: 'log', selected: false };
+  const many = file('other.md', 'Many references.');
+  many.analysis.references = Array(NOTE_PROFILE.corpusNodes).fill({ kind: 'link', value: 'https://example.com' });
+  for (const [files, expected] of [[[log, many], 1], [[many, log], 0]]) {
+    const graph = buildLibraryGraph(files, new Set(), archive, 'complete');
+    assert.equal(graph.partial, true);
+    assert.equal(graph.totals.logArchived, expected);
+    assert.equal(graph.totals.logUnresolved, 0);
+    assert.equal(graph.totals.outgoing.archived, 0);
+  }
 });
 
 test('preview counts verified archive occurrences separately and keeps missing and unchecked findings distinct', () => {

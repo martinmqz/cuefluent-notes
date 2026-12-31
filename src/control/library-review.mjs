@@ -6,7 +6,7 @@ import { assertRelativeName } from '../storage/paths.mjs';
 import { readSettings } from '../storage/store.mjs';
 import { excludedInspectionFolder, targetKey } from '../processing/workspace.mjs';
 import { buildLibraryReport } from '../notes/library-report.mjs';
-import { inspectArchive } from './library-archive.mjs';
+import { inspectArchive } from '../processing/library-archive.mjs';
 import { LIBRARY_SCAN_LIMITS, scanLibrary } from './library-scan.mjs';
 import { REVIEW_PAGE_BYTES } from './review.mjs';
 

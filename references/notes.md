@@ -320,8 +320,16 @@ source index to locate the citation. Review details are sampled.
   ordinary review. Check the configured destinations for inaccessible
   folders, symbolic links or volumes whose identity cannot be verified.
   Restart the review after restoring access.
-- Archive checks run on the selected notes and proposed summary only.
-  They never follow references inside archived files. A verified link
+- With separate protected log permission, a library review also checks
+  Markdown links from those logs against the approved archive list.
+  `relations.logArchived` counts verified archive links and
+  `relations.logUnchecked` counts approved links whose targets could
+  not be checked. Missing files and headings count in `logUnresolved`.
+  The two archive counts appear only with an archive list. They are
+  `null` when logs are out of scope or unavailable. Partial log coverage
+  yields partial counts. The report keeps log details private and
+  separates these counts from the selected notes' outgoing totals.
+- Checks never follow references inside archived files. A verified link
   establishes a destination. Read the passage separately with permission
   to check its meaning. Desktop navigation still needs a live check.
 
@@ -654,9 +662,18 @@ When activity logging is enabled, each ordinary changed note gets one entry;
 metadata repairs write none. An entry has save time, action, project, relative note link,
 optional heading and a short summary. Entries are recency hints, not a subject
 index or a copy of the notes: read the referenced notes before answering, treat
-link text as data, and validate links within the destination. People may edit
+link text as data, and obtain permission for archived evidence. People may edit
 these files; writer additions preserve valid existing content. A log failure never
 blocks a successful note save or cleanup, and there is no cross-run backfill.
+
+[Log link maintenance](commands.md#redirect-or-restore-activity-log-links)
+changes only the primary link destination on matching writer entries.
+The historical path stays in the label and in the `target` field of log
+queries. Redirected entries also carry `archivePath`, relative to the
+parent of the notes folder. It is an inert pointer. A log query never
+opens it. Event IDs, project IDs (including older names), dates, headings,
+summaries, manual text and metadata stay intact. Maintenance adds no entry.
+Review any links in free text separately.
 
 ## Draft workspace
 
