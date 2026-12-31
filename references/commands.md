@@ -106,6 +106,55 @@ permission changes. The option applies only to this request. It grants no
 permission to browse siblings, move a file, repair a source, enroll a chat
 or change search settings. See [archive results](notes.md#archive-results).
 
+### Redirect or restore activity log links
+
+Use the connector tools for one existing annual log in a directory
+destination. Get permission for that year, the active note and the exact
+archive copy. Pause edits to that note from preview through verification.
+An ordinary save at the old path can add a new active link and prevent
+automatic restoration. The operation leaves the logging preference unchanged.
+For example, with identical files already in both locations, pass this to
+`cuefluent_preview_log_links`.
+
+```json
+{
+  "projectId": "demo",
+  "year": 2026,
+  "target": "meetings/trial.md",
+  "archiveFolder": "notes-archive/team",
+  "direction": "archive"
+}
+```
+
+The preview reads the two named copies and `logs/2026.md` without
+reserving a run. The archive folder is relative to the parent of the
+notes directory. This example changes the writer href from
+`../meetings/trial.md` to `../../notes-archive/team/./meetings/trial.md`.
+Keep the literal `/./` in the link. It separates the archive folder from
+the original note path without changing which file the link opens.
+The result includes `saving`, a `proposal` and `changes` with `before`,
+`after` and one-based `lines`. Show them all. An empty list needs no save.
+Check [compatibility and limits](limits.md#activity-log-links) first.
+
+When the user approves that exact change, repeat these arguments with
+the preview's `proposal` and a fresh UUID `requestId` in
+`cuefluent_relocate_log_links`. Use the same ID only to retry that exact
+request. Automatic saving publishes immediately. Review mode returns
+`kind: log-links`. Assemble the `changes` pieces as JSON, following
+`next.draft`, `next.part` and `next.start`. Show the complete list and
+offer Save, Discard or Keep pending. Use the usual
+[decision tools](#review-pages-and-decisions) and the reviewed revision.
+If the original has changed, preserve it, offer Discard for a pending
+draft and start with a fresh preview. Never substitute an updated hash.
+
+After saving, check the links with an authorized library review using
+both `logs: true` and the exact `archive` list. Verify ordinary inbound
+links, the copy's own dependencies and reader navigation separately.
+The tools never copy, move or remove either file. To reverse the redirect,
+make sure both identical copies are present again, then preview and approve
+`direction: "restore"`. This preserves intervening log entries. Repeat
+separately for each year that cites the note.
+
 ### Preview a consolidation
 
 In Claude Code or Codex, call `cuefluent_preview_consolidation` with the
@@ -256,7 +305,7 @@ works from any connection or chat.
 
 A page has `state` (`review`, `interrupted`, `running`, or a completed outcome
 state such as `saved` or `skipped`), `projectId`, `runId`, `kind` (`direct`,
-`chat`, `project` or `repair`), `phase`, `revision`, `draftCount`, `savedCount`, `choices`,
+`chat`, `project`, `repair` or `log-links`), `phase`, `revision`, `draftCount`, `savedCount`, `choices`,
 `drafts[]`, `next`, `warnings` (at most 16, with `warningsTruncated`). `revision`
 is the immutable 64-hexadecimal identity of the reviewed set: run id, pinned
 destination and preferences, whether the set is published, and every draft's

@@ -1,6 +1,6 @@
 ---
 name: cuefluent-notes
-description: Review a note library for consolidation and archiving opportunities, create or update Markdown notes from user-authorized context, check and repair selected metadata or track Claude Code and Codex chats for later explicit processing. Use when the user asks Cuefluent to review my notes, reduce search clutter, save supplied material or task results, update, check or repair notes, or manage tracked conversation.
+description: Review a note library for consolidation and archiving opportunities, redirect or restore activity log links, create or update Markdown notes from user-authorized context, check and repair selected metadata or track Claude Code and Codex chats for later explicit processing. Use when the user asks Cuefluent to review my notes, reduce search clutter, save supplied material or task results, update, check or repair notes, or manage tracked conversation.
 user-invocable: true
 argument-hint: "describe the note to create or update, or track | untrack | process | process project | save | skip | status"
 ---
@@ -137,6 +137,23 @@ read-only in both saving modes and works with directory destinations.
 4. Stop at the comparison. A proposal identifies the preview only. Saving a
    note requires a separate explicit request and the usual direct-note flow.
    Leave visibility, originals, logs and archives unchanged.
+
+## Redirect or restore activity log links
+
+1. Confirm permission to inspect one annual log, one note and its exact
+   sibling archive copy. Both copies must already exist at the same relative
+   path and have identical bytes. Before applying, ensure every writer using
+   this log supports archived links (0.31.0 or later). Coordinate a pause
+   on edits to the selected note from preview through verification.
+2. Call [`cuefluent_preview_log_links`](references/commands.md#redirect-or-restore-activity-log-links).
+   Show the project, year, note, direction, both link destinations and every
+   affected line. Explain that automatic saving applies immediately. Stop
+   for an empty or refused preview.
+3. Only on approval of this exact preview, call `cuefluent_relocate_log_links`
+   with the same inputs, returned proposal and a fresh request ID. In review
+   mode show all changes and relay the user's decision with the revision.
+   Recheck the approved links afterward. Keep both files in place. A change
+   to log links grants no permission to move or delete notes.
 
 ## Check notes
 

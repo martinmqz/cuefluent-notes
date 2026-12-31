@@ -172,6 +172,12 @@ There is no linter, formatter, or type checker.
   Its candidates come only from the constructor in `src/notes/repair.mjs`,
   which preview and repair share, and are held to the repair contract before
   admission. Such a run pins no log series and records no log event.
+- Activity log link maintenance is a separate direct run. Bind one existing
+  annual log, one active note and its byte-identical sibling archive copy
+  to the approved preview. Only the selected writer hrefs may change.
+  Recheck evidence before publishing and on every unapplied retry. Preserve
+  the historical label and event, create no log entry and never move files.
+  Archive pointers in log queries grant no read or write authority.
 - The latest result holds run and project identifiers, status, paths, counts,
   and warnings, plus the request hash for a direct note. It never authorizes
   writes and contains no conversation or input receipts. Runtime failures

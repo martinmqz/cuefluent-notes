@@ -12,6 +12,16 @@ const requireLog = (condition, code = 'LOG_INVALID') => { if (!condition) fail(c
 const annualName = /^[1-9][0-9]{3}\.md$/;
 export const logRelative = year => { requireLog(Number.isInteger(year) && year >= 1000 && year <= 9999, 'LOG_ARGUMENT'); return `logs/${year}.md`; };
 
+/** Map only the annual file's bounded read to log-specific recovery. */
+export async function readLogSnapshot(pin, relative, { missing = false } = {}) {
+  try {
+    return await readSnapshot(pin, relative, { maxBytes: NOTE_PROFILE.fileBytes, missing });
+  } catch (error) {
+    if (error.code === 'READ_LIMIT_EXCEEDED') fail('LOG_NOTE_INVALID', 'The annual log exceeds the file size limit. Preserve the existing log.', error);
+    throw error;
+  }
+}
+
 export function logYear(savedAt, timezone) {
   requireLog(isNoteTimestamp(savedAt), 'LOG_ARGUMENT');
   let year; try { year = Number(new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric' }).format(new Date(savedAt))); } catch { requireLog(false, 'LOG_ARGUMENT'); }
@@ -48,7 +58,7 @@ async function annualFiles(pin) {
       }
       requireLog(files.length < 256 && item.isFile() && !item.isSymbolicLink(), 'LOG_LAYOUT_UNRECOGNIZED');
       const year = Number(item.name.slice(0, 4));
-      const snapshot = await readSnapshot(pin, logRelative(year), { maxBytes: NOTE_PROFILE.fileBytes });
+      const snapshot = await readLogSnapshot(pin, logRelative(year));
       const annual = inspectAnnualLog(snapshot.bytes, { year });
       if (annual.unrecognizedEntries) { const error = new Error(`Activity log logs/${item.name}:${annual.unrecognizedLines[0]} has an unrecognized entry; preserve the existing file.`); Object.assign(error, { code: 'LOG_ENTRY_INVALID', file: `logs/${item.name}`, line: annual.unrecognizedLines[0] }); throw error; }
       files.push(annual);
@@ -124,7 +134,7 @@ export async function readActivityLog(destination, { year, binding, ...query } =
   requireLog(destination?.kind === 'directory', 'LOG_DESTINATION');
   const active = binding ?? (await inspectActivityLogSeries(destination)).binding;
   requireLog(active.root === destination.path, 'LOG_PATH_CHANGED');
-  const pin = await logPin(active), snapshot = await readSnapshot(pin, logRelative(year), { maxBytes: NOTE_PROFILE.fileBytes });
+  const pin = await logPin(active), snapshot = await readLogSnapshot(pin, logRelative(year));
   const options = { year, seriesId: active.seriesId, timezone: active.timezone };
   inspectAnnualLog(snapshot.bytes, options);
   return Object.freeze({ ...queryLogEntries(snapshot.bytes, { ...query, ...options }), year, seriesId: active.seriesId, timezone: active.timezone });

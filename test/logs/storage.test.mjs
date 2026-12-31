@@ -9,6 +9,7 @@ import { hashBytes } from '../../src/storage/files.mjs';
 import { prepareNotePublication, publishNotePublication, readPublicationSource, discardNoteStage, discardRecordedNoteStage } from '../../src/storage/note-writer.mjs';
 import { establishActivityLogSeries, inspectActivityLogSeries, readActivityLog, logCandidate, logPin, logYear } from '../../src/logs/storage.mjs';
 import { inspectAnnualLog } from '../../src/logs/index.mjs';
+import { NOTE_PROFILE } from '../../src/notes/profile.mjs';
 
 const setupOptions = () => ({ year: 2026, seriesId: 'synthetic-series', noteId: randomUUID(), timezone: 'America/Los_Angeles',
   createdAt: '2026-10-22T01:00:00.000Z', skillVersion: '0.16.0', expandedMetadata: false, runId: randomUUID() });
@@ -68,6 +69,17 @@ test('unrelated-only logs directory is preserved and never adopted as a new seri
   await fs.writeFile(path.join(logs, 'README.md'), 'Existing notes.');
   await assert.rejects(establishActivityLogSeries(f.pin, { ...setupOptions(), persistIntent: async () => assert.fail('No publication authorized.') }), { code: 'LOG_LAYOUT_UNRECOGNIZED' });
   assert.deepEqual(await fs.readdir(logs), ['README.md']);
+});
+
+test('series inspection and a bound annual query give the same size refusal and preserve other read errors', async t => {
+  const f = await fixture(t), options = setupOptions();
+  const binding = await establishActivityLogSeries(f.pin, { ...options, persistIntent: async () => {} });
+  const file = path.join(f.notes, 'logs/2026.md');
+  await fs.truncate(file, NOTE_PROFILE.fileBytes + 1);
+  await assert.rejects(inspectActivityLogSeries(f.destination), { code: 'LOG_NOTE_INVALID' });
+  await assert.rejects(readActivityLog(f.destination, { year: 2026, binding }), { code: 'LOG_NOTE_INVALID' });
+  await assert.rejects(readActivityLog(f.destination, { year: 2027, binding }), { code: 'FILE_MISSING' });
+  assert.equal((await fs.stat(file)).size, NOTE_PROFILE.fileBytes + 1);
 });
 
 test('read-only bounded queries follow current targets, reject changed cursors, and create no artifacts', async t => {

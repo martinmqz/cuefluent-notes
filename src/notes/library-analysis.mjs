@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import path from 'node:path';
-import { isMarkdownPath } from '../core/note-path.mjs';
+import { isMarkdownPath, parseLogArchiveHref } from '../core/note-path.mjs';
 import { inspectNoteDetails } from './doctor.mjs';
 import { decodeEntities, headingSlug, htmlParts, matchAliasComment } from './markdown.mjs';
 import { isLocalSourceReference, lineStarts } from './metadata.mjs';
@@ -226,7 +226,11 @@ export function resolveLibraryReference(from, { kind, value }, archive) {
     const prefix = archive && (kind === 'link' || kind === 'source') ? '../'.repeat(parts.length + 1) : '';
     const sibling = prefix.length > 0 && file.startsWith(prefix);
     if (sibling) parts.length = 0;
+    // Only canonical annual log links can carry a literal /./ boundary.
+    // Keep all other sibling links subject to the ordinary traversal rules.
+    const redirected = sibling && kind === 'link' && /^logs\/[1-9]\d{3}\.md$/.test(from) && parseLogArchiveHref(file);
     for (const raw of (sibling ? file.slice(prefix.length) : file).split('/')) {
+      if (redirected && raw === '.') continue;
       const part = decodeURIComponent(raw);
       if (!part || /[\\/:\p{Cc}\p{Cs}]/u.test(part)) return unresolved;
       if ((sibling || raw !== part) && (part === '.' || part === '..')) return unresolved;

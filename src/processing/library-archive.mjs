@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fail } from '../core/errors.mjs';
 import { analyzeLibraryNote } from '../notes/library-analysis.mjs';
 import { NOTE_PROFILE } from '../notes/profile.mjs';
-import { targetKey } from '../processing/workspace.mjs';
+import { validateNote } from '../notes/validate.mjs';
+import { targetKey } from './workspace.mjs';
 import { hashBytes, readSnapshot } from '../storage/files.mjs';
 import { assertChain, assertRegularFile, fileIdentity, inspectAncestors, isWithin,
   lstatOrNull, pinDirectory, relativePath, sameIdentity } from '../storage/paths.mjs';
@@ -34,7 +35,7 @@ async function overlaps(folders, { kind, path: reserved }) {
 
 // Only the explicit request supplies filesystem names. Never enumerate an
 // archive, resolve a path from note text or follow a link in the archive.
-async function observe(pin, name) {
+export async function observe(pin, name) {
   const location = relativePath(pin, name), parent = path.dirname(location);
   try {
     const chain = await inspectAncestors(parent, { allowMissing: true });
@@ -56,9 +57,32 @@ async function observe(pin, name) {
   }
 }
 
-/** One review-scoped allowlist. Archive evidence consumes the remaining
- * read budget, but never joins the inventory, search terms or projections. */
-export async function inspectArchive(project, scope, store, settings, budget) {
+/** Library review needs navigation keys and must not claim coverage for
+ * notes whose headers or anchors it cannot interpret. */
+export function inspectArchive(project, scope, store, settings, budget) {
+  return readArchive(project, scope, store, settings, budget, snapshot => {
+    const { log, gaps, sections } = analyzeLibraryNote(snapshot.bytes);
+    // Limits on outgoing references and ID hints do not affect anchors.
+    if (log || gaps.some(gap => gap !== 'reference-limit' && gap !== 'id-limit') || !sections.length) return null;
+    return { sections: sections.map(({ anchors }) => ({ anchors })) };
+  });
+}
+
+/** Link maintenance needs only a verified, profile-valid note snapshot.
+ * Its header can use a newer schema because neither copy is edited. */
+export async function inspectArchiveCopy(project, folder, target, store, settings) {
+  const scope = { folder, targets: [target] };
+  const budget = { notes: 1, bytes: NOTE_PROFILE.fileBytes };
+  const { targets, fingerprint, verify } = await readArchive(project, scope, store, settings, budget, snapshot => {
+    const { valid, metadata } = validateNote(snapshot.bytes);
+    return valid && metadata.value?.type !== 'log' ? { hash: snapshot.hash } : null;
+  });
+  return { hash: targets.get(folder + '/' + target).analysis?.hash, fingerprint, verify };
+}
+
+/** Share the exact path, read budget, identity and overlap checks across
+ * both operations. Only a verified snapshot reaches the caller's analysis. */
+async function readArchive(project, scope, store, settings, budget, analyze) {
   const parent = await pinDirectory(path.dirname(project.destination.path));
   const pin = { ...parent, canonicalRoot: await fs.realpath(parent.root) };
   await assertChain(pin.chain);
@@ -106,12 +130,8 @@ export async function inspectArchive(project, scope, store, settings, budget) {
       throw error;
     }
     if (!sameIdentity(stat, snapshot.identity)) changed();
-    const { log, gaps, sections } = analyzeLibraryNote(snapshot.bytes);
-    // Limits on outgoing references and ID hints do not affect the anchor
-    // sequence. Require a usable note and retain only its navigation keys.
-    if (log || gaps.some(gap => gap !== 'reference-limit' && gap !== 'id-limit') || !sections.length)
-      return { hash: snapshot.hash, reason: 'unusable' };
-    return { hash: snapshot.hash, analysis: { sections: sections.map(({ anchors }) => ({ anchors })) } };
+    const analysis = analyze(snapshot);
+    return analysis ? { hash: snapshot.hash, analysis } : { hash: snapshot.hash, reason: 'unusable' };
   }
 
   const observations = [];

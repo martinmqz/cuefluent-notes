@@ -664,7 +664,7 @@ async function reconcileOriginalBackup(pin, intent, names, { restore = false } =
 /** Caller holds the live attempt worker and writer gates. persistIntent must durably
  * replace the exact current-run intent under short gates before resolving.
  */
-export async function publishNotePublication(pin, input, bytes, { persistIntent, beforePublish = async () => {} } = {}) {
+export async function publishNotePublication(pin, input, bytes, { persistIntent, beforePublish = async () => {}, reconcileOnly = false } = {}) {
   if (typeof beforePublish !== 'function') invalid('Publication fencing requires a trusted callback.');
   let intent = validateNotePublication(input);
   const draft = exactBytes(bytes, intent.hash, intent.bytes);
@@ -672,6 +672,9 @@ export async function publishNotePublication(pin, input, bytes, { persistIntent,
   let current = await mutationOutcome(pin, intent);
   if (current.status === 'existing') return Object.freeze({ draftId: intent.draftId, target: current.target, hash: intent.hash, changed: false });
   if (['applied', 'metadata-pending'].includes(current.status)) { await beforePublish(); return finish(pin, intent, current); }
+  // A caller finishing an applied receipt may have skipped preconditions
+  // needed for a new write. Never fall back to staging in that case.
+  if (reconcileOnly) conflict('The applied publication changed before reconciliation.');
   if (intent.stage && !await lstatOrNull(current.stage)) conflict('The recorded staging inode disappeared without publication.');
   if (await lstatOrNull(current.target) && await lstatOrNull(current.backup)) {
     await reconcileOriginalBackup(pin, intent, current);

@@ -1,8 +1,8 @@
 import { htmlParts } from '../notes/markdown.mjs';
 import { createHash } from 'node:crypto';
 import { fail } from '../core/errors.mjs';
-import { isMarkdownPath } from '../core/note-path.mjs';
-import { createGeneratedNote, decodeNote, noteNewline, inspectMetadata, isLogEntryMarker, isNoteTimestamp, validateNote } from '../notes/index.mjs';
+import { encodedLogPath, isLogArchivePath, isMarkdownPath, logArchiveHref, parseLogArchiveHref } from '../core/note-path.mjs';
+import { createGeneratedNote, decodeNote, noteNewline, inspectMetadata, isLogEntryMarker, isNoteTimestamp, NOTE_PROFILE, validateNote } from '../notes/index.mjs';
 import { inlineText, parseMarkdown } from '../notes/markdown.mjs';
 
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -18,7 +18,6 @@ const safeText = (value, max) => typeof value === 'string' && value.length > 0 &
 const visibleText = (value, max) => typeof value === 'string' && value.length <= max && value.trim().length > 0 && !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
 const escapeText = value => value.replace(punctuation, '\\$&');
 const unescapeText = value => value.replace(/\\([!-/:-@\[-`{-~])/g, '$1');
-const encodedSegment = value => encodeURIComponent(value).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 
 /** Only bounded locations within the requested public log directory may cross
  * the tool boundary; exception messages and arbitrary paths remain private. */
@@ -36,6 +35,12 @@ function noteTarget(value) {
   const parts = value.split('/');
   requireLog(parts.every(part => part && part !== '.' && part !== '..') && parts[0].toLowerCase() !== 'logs' && isMarkdownPath(parts.at(-1)), 'LOG_ARGUMENT');
   return value;
+}
+
+// This is an inert parent-relative pointer. Reading a log never resolves it.
+function archiveLocation(folder, target) {
+  requireLog(isLogArchivePath(folder, target), 'LOG_ARGUMENT');
+  return `${folder}/${target}`;
 }
 
 function zoneValue(timezone) {
@@ -65,11 +70,11 @@ function entryValue(entry, timezone) {
 }
 
 function entryLine(entry) {
-  const href = `../${entry.target.split('/').map(encodedSegment).join('/')}`;
+  const href = `../${encodedLogPath(entry.target)}`;
   return `- ${entry.savedAt} | ${entry.action} | ${entry.projectId} | [${escapeText(entry.target)}](${href}) | ${entry.heading === undefined ? '' : escapeText(entry.heading)} | ${escapeText(entry.summary)} <!-- note-log-entry event=${entry.eventId} project=${entry.projectId} -->`;
 }
 
-function parseEntry(line, timezone) {
+function parseEntry(line, timezone, primaryHref) {
   const fields = line.split(' | ');
   // Only the first five separators define fields; a person's summary may
   // contain ordinary pipes without invalidating the writer-owned marker.
@@ -80,14 +85,22 @@ function parseEntry(line, timezone) {
   const link = /^\[((?:\\.|[^\\])*)\]\(([^\s]+)\)$/.exec(fields[3]);
   if (!link || !fields[5].endsWith(` ${marker[0]}`)) return null;
   try {
-    // A person's visible edits need not retain the writer's optional Markdown
-    // escapes. The relative current-file link, rather than its label, identifies
-    // the target after a hand edit. Keep the strict safe link/entry structure.
     if (!link[2].startsWith('../') || !link[1]) return null;
-    const target = decodeURIComponent(link[2].slice(3));
-    if (`../${target.split('/').map(encodedSegment).join('/')}` !== link[2]) return null;
+    let target, archivePath;
+    if (link[2].startsWith('../../')) {
+      // A formatter may remove optional escapes. The label can confirm the
+      // historical target, but can never choose a different suffix of the href.
+      const location = parseLogArchiveHref(link[2]);
+      if (!location || primaryHref !== link[2] || unescapeText(link[1]) !== location.target) return null;
+      ({ target, archivePath } = location);
+    } else {
+      // Ordinary hand edits may change the label. The link identifies the target.
+      target = decodeURIComponent(link[2].slice(3));
+      if (`../${encodedLogPath(target)}` !== link[2]) return null;
+    }
     const result = entryValue({ eventId: marker[1], projectId: fields[2], savedAt: fields[0].slice(2), action: fields[1], target, ...(fields[4] ? { heading: unescapeText(fields[4]) } : {}), summary: unescapeText(fields[5].slice(0, -marker[0].length - 1)) }, timezone);
-    return marker[2] === result.projectId ? result : null;
+    if (marker[2] !== result.projectId) return null;
+    return archivePath ? Object.freeze({ ...result, archivePath }) : result;
   } catch { return null; }
 }
 
@@ -133,6 +146,7 @@ function inspect(input, options = {}) {
   // escaped marker-shaped text never acknowledge an event.
   const markers = [], ids = new Set(), entries = [];
   function visit(items, range) {
+    const firstLink = items.find(token => token.type === 'link_open');
     for (const token of items) {
       const map = token.map ?? range;
       if (['html_inline', 'html_block'].includes(token.type)) {
@@ -144,12 +158,13 @@ function inspect(input, options = {}) {
           requireLog(candidates.length === 1); const line = candidates[0];
           const section = monthSections.find(item => offsets[line] >= item.start && offsets[line] < item.end);
           requireLog(section, 'LOG_INVALID', line + 1);
-          const parsed = parseEntry(lines[line], value.period.timezone);
+          const primaryHref = line === map[0] ? firstLink?.attrGet('href') : undefined;
+          const parsed = parseEntry(lines[line], value.period.timezone, primaryHref);
           if (parsed) {
             requireLog(parsed.savedAt.slice(0, 4) === year && +parsed.savedAt.slice(5, 7) === section.month, 'LOG_INVALID', line + 1);
             entries.push(Object.freeze({ ...parsed, line: line + 1 }));
           }
-          markers.push({ eventId: identity[1], projectId: identity[2], line: lines[line], lineNumber: line + 1, offset: offsets[line], entry: parsed });
+          markers.push({ eventId: identity[1], projectId: identity[2], line: lines[line], lineNumber: line + 1, offset: offsets[line], entry: parsed, primaryHref });
         }
       }
       if (token.children) visit(token.children, map);
@@ -174,6 +189,11 @@ export function inspectAnnualLog(bytes, options) {
   return Object.freeze({ year: result.year, noteId: result.noteId, seriesId: result.seriesId, timezone: result.timezone, sourceHash: result.sourceHash, entryCount: result.entries.length, unrecognizedEntries: result.markers.filter(marker => !marker.entry).length, unrecognizedLines: Object.freeze(result.markers.filter(marker => !marker.entry).map(marker => marker.lineNumber)) });
 }
 
+function invalidEntry(year, line) {
+  const error = new Error(`Activity log ${year}.md:${line} has an unrecognized entry; preserve the existing file.`);
+  Object.assign(error, { code: 'LOG_ENTRY_INVALID', file: `${year}.md`, line }); throw error;
+}
+
 /** Empty input establishes nothing. No machine timezone or replacement series
  * is inferred from files with absent, conflicting or unsupported metadata. */
 export function inspectLogSeries(files, expected = {}) {
@@ -182,11 +202,49 @@ export function inspectLogSeries(files, expected = {}) {
   const years = [], ids = new Set();
   for (const file of files) {
     const annual = inspectAnnualLog(file.bytes, { year: file.year, ...(seriesId === undefined ? {} : { seriesId }), ...(timezone === undefined ? {} : { timezone }) });
-    if (annual.unrecognizedEntries) { const error = new Error(`Activity log ${file.year}.md:${annual.unrecognizedLines[0]} has an unrecognized entry; preserve the existing file.`); Object.assign(error, { code: 'LOG_ENTRY_INVALID', file: `${file.year}.md`, line: annual.unrecognizedLines[0] }); throw error; }
+    if (annual.unrecognizedEntries) invalidEntry(file.year, annual.unrecognizedLines[0]);
     requireLog(!years.includes(annual.year) && !ids.has(annual.noteId), 'LOG_SERIES_CONFLICT');
     seriesId = annual.seriesId; timezone = annual.timezone; years.push(annual.year); ids.add(annual.noteId);
   }
   return files.length ? Object.freeze({ seriesId, timezone, years: Object.freeze(years.sort((a, b) => a - b)) }) : null;
+}
+
+/** Retarget only the primary writer links. A preview and its inverse must
+ * identify exactly the same events without relying on the mutable summary. */
+export function relocateLogLinks(bytes, { year, target, archiveFolder, direction } = {}) {
+  requireLog(direction === 'archive' || direction === 'restore', 'LOG_ARGUMENT');
+  const path = archiveLocation(archiveFolder, target);
+  const live = `../${encodedLogPath(target)}`, archived = logArchiveHref(archiveFolder, target);
+  const [before, after] = direction === 'archive' ? [live, archived] : [archived, live];
+  const annual = inspect(bytes, { year }), lines = [], chunks = [];
+  let offset = 0, atDestination;
+  for (const marker of annual.markers) {
+    if (!marker.entry) invalidEntry(year, marker.lineNumber);
+    const selected = marker.entry.target === target && (!marker.entry.archivePath || marker.entry.archivePath === path);
+    if (!selected && marker.primaryHref !== before && marker.primaryHref !== after) continue;
+    if (!selected || marker.primaryHref !== (marker.entry.archivePath ? archived : live)) invalidEntry(year, marker.lineNumber);
+    if (marker.primaryHref === after) { atDestination = marker.lineNumber; continue; }
+    // Verify both the actual Markdown link and the exact writer field. Never
+    // replace a matching string in an example, a label or a person's summary.
+    const prefix = marker.line.split(' | ', 3).join(' | ') + ` | [${escapeText(target)}](`;
+    const start = marker.offset + prefix.length;
+    if (!marker.line.startsWith(`${prefix}${before}) | `) || start < offset) invalidEntry(year, marker.lineNumber);
+    chunks.push(annual.source.slice(offset, start), after);
+    lines.push(marker.lineNumber);
+    offset = start + before.length;
+  }
+  if (!lines.length) return Object.freeze({ bytes: Buffer.from(annual.source), lines: Object.freeze(lines), before, after });
+  if (atDestination) invalidEntry(year, atDestination);
+  // Both hrefs are ASCII. Bound expansion before joining repeated long paths.
+  requireLog(Buffer.byteLength(annual.source) + lines.length * (after.length - before.length) <= NOTE_PROFILE.fileBytes, 'LOG_NOTE_INVALID');
+  chunks.push(annual.source.slice(offset));
+  const proposed = Buffer.from(chunks.join(''));
+  requireLog(validateNote(proposed, { existing: bytes, kind: 'log' }).valid, 'LOG_NOTE_INVALID');
+  const checked = inspect(proposed, { year }), changed = new Set(lines);
+  requireLog(checked.markers.length === annual.markers.length && checked.markers.every((marker, index) =>
+    marker.entry && marker.eventId === annual.markers[index].eventId && marker.lineNumber === annual.markers[index].lineNumber &&
+    (!changed.has(marker.lineNumber) || (marker.primaryHref === after && marker.entry.target === target))), 'LOG_NOTE_INVALID');
+  return Object.freeze({ bytes: proposed, lines: Object.freeze(lines), before, after });
 }
 
 /** Append by insertion only: existing metadata, text, comments and line endings

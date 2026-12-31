@@ -1,5 +1,6 @@
 import { validateNotePublication } from './note-publication.mjs';
 import { validateNoteBinding } from './note-binding.mjs';
+import { isLogArchivePath } from './note-path.mjs';
 import { validateDraftArtifactPointer } from './draft-artifacts.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -100,31 +101,45 @@ function selectionRecords(input, scope) {
   }));
 }
 
+function logLinksScope(input) {
+  record(input, ['proposal', 'year', 'target', 'archiveFolder', 'direction'], 'scope.logLinks');
+  const { year, target, archiveFolder, direction } = input;
+  if (!Number.isInteger(year) || year < 1000 || year > 9999 || !['archive', 'restore'].includes(direction) ||
+      !isLogArchivePath(archiveFolder, target)) invalid('Log link maintenance requires an exact year, direction and portable archive path');
+  return Object.freeze({ proposal: hash(input.proposal, 'scope.logLinks.proposal'), year, target, archiveFolder, direction });
+}
+
 export function validateRunScope(input) {
-  if (input?.kind === 'project') { record(input, ['kind'], 'scope'); return Object.freeze({ kind: 'project' }); }
-  if (input?.kind === 'direct') {
-    // A metadata repair is a direct run that names the proposal it applies. Only
-    // the repair tool builds such a scope; an ordinary note request has none.
-    const repair = Object.hasOwn(input, 'repair');
-    record(input, repair ? ['kind', 'requestHash', 'repair'] : ['kind', 'requestHash'], 'scope');
-    return Object.freeze({ kind: 'direct', requestHash: hash(input.requestHash, 'scope.requestHash'), ...(repair ? { repair: hash(input.repair, 'scope.repair') } : {}) });
+  const kind = Object.getOwnPropertyDescriptor(input ?? {}, 'kind')?.value;
+  if (kind === 'project') { record(input, ['kind'], 'scope'); return Object.freeze({ kind: 'project' }); }
+  if (kind === 'direct') {
+    // Only a maintenance tool can name one proposal. Ordinary notes name none.
+    const operation = Object.hasOwn(input, 'logLinks') ? 'logLinks' : Object.hasOwn(input, 'repair') ? 'repair' : null;
+    record(input, operation ? ['kind', 'requestHash', operation] : ['kind', 'requestHash'], 'scope');
+    const scope = { kind, requestHash: hash(input.requestHash, 'scope.requestHash') };
+    if (operation === 'repair') scope.repair = hash(input.repair, 'scope.repair');
+    if (operation === 'logLinks') scope.logLinks = logLinksScope(input.logLinks);
+    return Object.freeze(scope);
   }
   record(input, ['kind', 'client', 'sessionId'], 'scope');
   if (input.kind !== 'chat' || !['claude', 'codex'].includes(input.client)) invalid('Run scope must select a project or a native chat');
   return Object.freeze({ kind: 'chat', client: input.client, sessionId: token(input.sessionId, 'scope.sessionId') });
 }
 
-/** A metadata repair changes headers and alias comments only. It is maintenance,
- * not activity: its saved notes keep their timestamps and get no log entry. */
-export const isRepairRun = run => run.scope.kind === 'direct' && run.scope.repair !== undefined;
-/** How a run is named to its user: a repair is told apart from a note request. */
-export const runKind = run => isRepairRun(run) ? 'repair' : run.scope.kind;
+export const isRepairRun = run => run.scope.kind === 'direct' && Object.hasOwn(run.scope, 'repair');
+export const isLogLinksRun = run => run.scope.kind === 'direct' && Object.hasOwn(run.scope, 'logLinks');
+/** Maintenance never produces its own activity log entry. */
+export const isMaintenanceRun = run => isRepairRun(run) || isLogLinksRun(run);
+export const runKind = run => isLogLinksRun(run) ? 'log-links' : isRepairRun(run) ? 'repair' : run.scope.kind;
 
-function draftDescriptors(input, project, platform) {
+function draftDescriptors(input, project, scope, platform) {
   const paths = pathsFor(platform), seenIds = new Set(), seenTargets = new Set();
-  return Object.freeze(array(input, RUN_LIMITS.drafts, 'drafts').map(item => {
+  const links = isLogLinksRun({ scope }) ? scope.logLinks : null;
+  if (links && project.destination.kind !== 'directory') invalid('Log link maintenance requires a directory destination');
+  return Object.freeze(array(input, links ? 1 : RUN_LIMITS.drafts, 'drafts').map(item => {
     record(item, ['id', 'target', 'expectedHash', 'hash', 'summary', 'heading', 'byteLength', 'binding'], 'draft');
     const id = uuid(item.id, 'draft.id');
+    if (links && item.target !== paths.join(project.destination.path, 'logs', `${links.year}.md`)) invalid('Log link maintenance must target its exact annual log');
     // Reuse the settings contract's canonical path and Markdown-file checks.
     const target = createProject({ id: 'draft-target', root: project.root, destination: { kind: 'file', path: item.target } }, { platform }).destination.path;
     const targetKey = key(target, paths), destinationKey = key(project.destination.path, paths);
@@ -134,14 +149,19 @@ function draftDescriptors(input, project, platform) {
     } else {
       const relative = paths.relative(destinationKey, targetKey);
       if (!relative || relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) invalid('A draft must stay within its pinned directory destination');
-      if (portableTargetKey(relative.split(paths.sep)[0]) === 'logs') invalid('Activity logs are reserved writer targets');
+      if (!links && portableTargetKey(relative.split(paths.sep)[0]) === 'logs') invalid('Activity logs are reserved writer targets');
     }
     const expectedHash = item.expectedHash === null ? null : hash(item.expectedHash, 'draft.expectedHash');
     const resultingHash = hash(item.hash, 'draft.hash');
-    const summary = line(item.summary, RUN_LIMITS.summaryLength, 'draft.summary', !project.activityLog.enabled || expectedHash === resultingHash);
+    if (links && (expectedHash === null || expectedHash === resultingHash)) invalid('Log link maintenance must change an existing log');
+    const summary = line(item.summary, RUN_LIMITS.summaryLength, 'draft.summary', links !== null || !project.activityLog.enabled || expectedHash === resultingHash);
     const heading = line(item.heading, RUN_LIMITS.headingLength, 'draft.heading', true);
     if (!Number.isSafeInteger(item.byteLength) || item.byteLength < 1 || item.byteLength > 10 * 1024 * 1024) invalid('Invalid draft byte length');
     const binding = validateNoteBinding(item.binding, target, project.destination, { platform });
+    if (links && (binding.root !== project.destination.path || binding.parent.at(-1).path !== paths.dirname(target) ||
+        binding.parent.some((entry, i, chain) => i > 0 && (entry.path === chain[i - 1].path || paths.dirname(entry.path) !== chain[i - 1].path)))) {
+      invalid('Pin the complete existing logs directory chain for link maintenance');
+    }
     if (seenIds.has(id) || seenTargets.has(uniqueKey)) invalid('Draft IDs and target paths must be unique');
     seenIds.add(id); seenTargets.add(uniqueKey);
     return Object.freeze({ id, target, expectedHash, hash: resultingHash, summary, heading, byteLength: item.byteLength, binding });
@@ -170,7 +190,7 @@ function loggingBinding(input, project, platform) {
   return Object.freeze({ ...binding, seriesId, timezone: input.timezone });
 }
 
-function publicationState(input, { id, phase, drafts, saved, settings, platform, repair }) {
+function publicationState(input, { id, phase, drafts, saved, settings, platform, maintenance }) {
   if (input === null) return null;
   record(input, ['note', 'event'], 'publication');
   const note = validateNotePublication(input.note, { platform }), paths = pathsFor(platform);
@@ -180,7 +200,7 @@ function publicationState(input, { id, phase, drafts, saved, settings, platform,
       note.hash !== draft.hash || note.bytes !== draft.byteLength || note.root !== draft.binding.root ||
       draft.binding.parent.some((item, index) => JSON.stringify(item) !== JSON.stringify(note.parent[index]))) invalid('Publication must match the exact unsaved draft and its original root binding');
   const event = input.event === null ? null : eventDescriptor(input.event);
-  if (event && (repair || !settings.activityLog.enabled || draft.hash === draft.expectedHash)) invalid('Only an opted-in changed note outside a metadata repair has a pending log event');
+  if (event && (maintenance || !settings.activityLog.enabled || draft.hash === draft.expectedHash)) invalid('Only an opted-in changed note outside maintenance has a pending log event');
   return Object.freeze({ note, event });
 }
 
@@ -200,7 +220,8 @@ export function validateRun(input, { platform } = {}) {
     if (attempt.id === id) invalid('The attempt must have its own identity');
   }
   if (!['drafting', 'review', 'saving', 'cleanup'].includes(input.phase)) invalid('Unsupported run phase');
-  const drafts = draftDescriptors(input.drafts, project, platform), byId = new Map(drafts.map(draft => [draft.id, draft]));
+  const drafts = draftDescriptors(input.drafts, project, scope, platform), byId = new Map(drafts.map(draft => [draft.id, draft]));
+  if (isLogLinksRun({ scope }) && input.phase !== 'drafting' && drafts.length !== 1) invalid('Log link maintenance publishes one annual log');
   const seen = new Set(), saved = Object.freeze(array(input.saved, RUN_LIMITS.drafts, 'saved').map(item => {
     record(item, ['draftId', 'target', 'hash', 'changed'], 'saved note');
     const draft = byId.get(uuid(item.draftId, 'saved.draftId'));
@@ -215,8 +236,8 @@ export function validateRun(input, { platform } = {}) {
   const warnings = Object.freeze(array(input.warnings, RUN_LIMITS.warnings, 'warnings').map(item => line(item, RUN_LIMITS.summaryLength, 'warning')));
   const cleanup = cleanupState(input.cleanup, id, input.phase, selection);
   const logging = loggingBinding(input.logging, project, platform);
-  const repair = isRepairRun({ scope });
-  const publication = publicationState(input.publication, { id, phase: input.phase, drafts, saved, settings: project, platform, repair });
+  const maintenance = isMaintenanceRun({ scope });
+  const publication = publicationState(input.publication, { id, phase: input.phase, drafts, saved, settings: project, platform, maintenance });
   const seenEvents = new Set(), eventDrafts = new Set();
   const logEvents = Object.freeze(array(input.logEvents, RUN_LIMITS.drafts, 'logEvents').map(item => {
     record(item, ['draftId', 'id', 'savedAt', 'confirmed', 'failure'], 'saved log event');
@@ -236,7 +257,7 @@ export function validateRun(input, { platform } = {}) {
         note.root !== logging.root || !/^logs\/[1-9][0-9]{3}\.md$/.test(note.relative) || JSON.stringify(note.parent) !== JSON.stringify(logging.parent)) invalid('A log publication must match this run\'s pinned annual series and unconfirmed saved event');
     logPublication = Object.freeze({ eventId, note });
   }
-  if (repair && (logging || logEvents.length || logPublication)) invalid('A metadata repair pins no log series and records no log event');
+  if (maintenance && (logging || logEvents.length || logPublication)) invalid('Maintenance pins no log series and records no log event');
   const artifacts = input.artifacts === null ? null : validateDraftArtifactPointer(input.artifacts);
   if (artifacts && (artifacts.runId !== id || artifacts.relative !== `store/projects/${createHash('sha256').update(project.id).digest('hex')}/drafts/${id}`)) invalid('Artifact intent must identify this project and run\'s exact private draft directory');
   return Object.freeze({ schemaVersion: RUN_SCHEMA_VERSION, id, projectId: project.id, settings: project, scope, selection, attempt,
@@ -305,7 +326,7 @@ function phase(run, expected) {
  */
 export function publishDrafts(run, attemptId, drafts, options = {}) {
   const checked = assertAttempt(run, attemptId, options); phase(checked, ['drafting']);
-  const published = draftDescriptors(drafts, checked.settings, options.platform);
+  const published = draftDescriptors(drafts, checked.settings, checked.scope, options.platform);
   return validateRun({ ...checked, drafts: published, phase: !published.length ? 'cleanup' : checked.settings.saving === 'review' ? 'review' : 'saving' }, options);
 }
 
@@ -330,9 +351,11 @@ export function markNoteSaved(run, attemptId, draftId, { changed, event = null, 
   if (!draft) fail('RUN_DRAFT_MISSING', 'The saved note must belong to this exact draft set');
   if (changed === undefined) changed = draft.expectedHash !== draft.hash;
   if (typeof changed !== 'boolean' || (draft.expectedHash === draft.hash && changed)) invalid('The saved change outcome must match the draft');
+  const maintenance = isMaintenanceRun(checked);
+  if (maintenance && event !== null) invalid('Maintenance cannot generate a log event');
   if (checked.saved.some(item => item.draftId === draftId)) return checked;
   const savedEvent = event ?? checked.publication?.event ?? null;
-  if (changed && checked.settings.activityLog.enabled && !isRepairRun(checked) && !savedEvent) invalid('A changed opted-in note needs its durable original log event');
+  if (changed && checked.settings.activityLog.enabled && !maintenance && !savedEvent) invalid('A changed opted-in note needs its durable original log event');
   const logEvents = savedEvent && changed ? [...checked.logEvents, { draftId, ...eventDescriptor(savedEvent), confirmed: false, failure: null }] : checked.logEvents;
   return validateRun({ ...checked, saved: [...checked.saved, { draftId, target: draft.target, hash: draft.hash, changed }], logEvents,
     publication: checked.publication?.note.draftId === draftId ? null : checked.publication }, options);

@@ -3,11 +3,10 @@ import { fail } from '../core/errors.mjs';
 import { SEMVER_VERSION_PATTERN } from '../core/version.mjs';
 import { pinRunLogging, confirmLogEvent, failLogEvent, setLogPublication, addRunWarning, validateRun, RUN_LIMITS } from '../core/run.mjs';
 import { withCurrentAttempt, withAttemptWriter } from '../storage/attempts.mjs';
-import { writeJSON, readSnapshot, hashBytes } from '../storage/files.mjs';
+import { writeJSON, hashBytes } from '../storage/files.mjs';
 import { prepareNotePublication, publishNotePublication, readPublicationSource, discardNoteStage, discardRecordedNoteStage } from '../storage/note-writer.mjs';
-import { inspectActivityLogSeries, logPin, logCandidate, logYear, logRelative } from '../logs/storage.mjs';
+import { inspectActivityLogSeries, logPin, logCandidate, logYear, logRelative, readLogSnapshot } from '../logs/storage.mjs';
 import { logDiagnostic } from '../logs/index.mjs';
-import { NOTE_PROFILE } from '../notes/index.mjs';
 
 const codeOf = error => typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'LOG_WRITE_FAILED';
 const detailOf = error => { const location = logDiagnostic(error); return location ? ` at ${JSON.stringify(location)}` : ''; };
@@ -97,7 +96,7 @@ export async function flushRunLogs(store, owner, { skillVersion } = {}) {
             const series = await inspectActivityLogSeries(state.run.settings.destination);
             if (series.binding.seriesId !== state.run.logging.seriesId || series.binding.timezone !== state.run.logging.timezone) fail('LOG_SERIES_CONFLICT', 'The pinned series no longer matches the destination.');
             const relative = logRelative(logYear(current.savedAt, state.run.logging.timezone));
-            const original = await readSnapshot(pin, relative, { missing: true, maxBytes: NOTE_PROFILE.fileBytes });
+            const original = await readLogSnapshot(pin, relative, { missing: true });
             const candidate = logCandidate(state.run.logging, input, original?.bytes ?? null, candidateOptions); bytes = candidate.bytes;
             if (!candidate.changed) { await state.persist(confirmLogEvent(state.run, owner.attemptId, eventId)); return; }
             const note = await prepareNotePublication(pin, relative, bytes, { runId: state.run.id, draftId: eventId, expectedHash: original?.hash ?? null, hash: hashBytes(bytes), expectedParentChain: state.run.logging.parent });
@@ -117,7 +116,7 @@ export async function flushRunLogs(store, owner, { skillVersion } = {}) {
               // then recognize the existing ID from the current preserved file.
               // A missing event never permits rebasing the interrupted proposal.
               try {
-                const latest = await readSnapshot(pin, state.run.logPublication.note.relative, { missing: true, maxBytes: NOTE_PROFILE.fileBytes });
+                const latest = await readLogSnapshot(pin, state.run.logPublication.note.relative, { missing: true });
                 if (latest && !logCandidate(state.run.logging, eventInput(state.run, current), latest.bytes, candidateOptions).changed) {
                   let confirmed = confirmLogEvent(state.run, owner.attemptId, eventId);
                   if (discarded.backupPreserved) confirmed = addRunWarning(confirmed, owner.attemptId, `Activity log entry ${eventId} was confirmed; an interrupted publication backup was preserved for inspection.`);

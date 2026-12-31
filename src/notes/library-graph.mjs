@@ -84,7 +84,7 @@ function collisions(visible, totals, index, field, kind) {
 export function buildLibraryGraph(files, leaving = new Set(), archive, logCoverage = 'out-of-scope') {
   const byName = new Map(), visible = new Map(), targets = new Map(), basenames = new Map();
   const totals = { ...counts(archive), affectedTargets: 0, affectedReferences: 0, internalReferences: 0,
-    logReferences: 0, logUnresolved: 0, unresolvedReferences: 0 };
+    logReferences: 0, logUnresolved: 0, ...(archive ? { logArchived: 0, logUnchecked: 0 } : {}), unresolvedReferences: 0 };
   // The report marks every coverage area partial on graph overflow. Size
   // the bounded passes up front so early links get the same coverage.
   let graphNodes = 0;
@@ -111,6 +111,7 @@ export function buildLibraryGraph(files, leaving = new Set(), archive, logCovera
   }
 
   const attachments = new Map(), assetIndexes = new Map(), sections = new Map(), aliases = new Map(), identities = new Map(), ids = new Map();
+  const logArchive = logCoverage === 'complete' || logCoverage === 'partial' ? archive : undefined;
   const logsComplete = logCoverage === 'complete' && graphNodes <= NOTE_PROFILE.corpusNodes;
   let remaining = NOTE_PROFILE.corpusNodes;
   for (const file of files) {
@@ -119,9 +120,18 @@ export function buildLibraryGraph(files, leaving = new Set(), archive, logCovera
     const approved = row && !analysis.log ? archive : undefined;
     for (const reference of analysis.references) {
       if (--remaining < 0) break;
-      const resolved = resolveLibraryReference(name, reference, approved);
+      const resolved = resolveLibraryReference(name, reference, log && reference.kind === 'link' ? logArchive : approved);
       if (resolved.kind === 'archive') {
         const { archiveIndex, check } = resolved;
+        if (check.status === 'unresolved') totals.unresolvedReferences++;
+        // Protected links supply aggregate evidence only. They have no
+        // selected row and never disclose a log location or archive index.
+        if (log) {
+          if (check.status === 'resolved') totals.logArchived++;
+          else if (check.status === 'unchecked') totals.logUnchecked++;
+          else totals.logUnresolved++;
+          continue;
+        }
         const position = { reference: reference.kind, ...location(reference), archiveIndex };
         if (check.status === 'resolved') {
           row.outgoing.resolved++;
@@ -130,7 +140,6 @@ export function buildLibraryGraph(files, leaving = new Set(), archive, logCovera
           detail(row, { kind: 'outgoing', ...position });
         } else {
           row.outgoing[check.status]++;
-          if (check.status === 'unresolved') totals.unresolvedReferences++;
           detail(row, { kind: check.status, ...position, reason: check.reason });
         }
         continue;

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fail } from '../core/errors.mjs';
+import { NOTE_DIRECTORY_DEPTH } from '../core/note-path.mjs';
 import { runKind } from '../core/run.mjs';
 import { CHECK_CURSOR_PATTERN } from '../core/entry-contract.mjs';
 import { hashBytes } from '../storage/files.mjs';
@@ -15,7 +16,7 @@ import { REVIEW_PAGE_BYTES } from './review.mjs';
 /** One check reads at most this much of a destination and reports the rest as
  * partial coverage. A page shares the review and read budget, and stays below
  * the number of values the connector accepts in one response. */
-export const DOCTOR_LIMITS = Object.freeze({ notes: 1024, bytes: 32 * 1024 * 1024, directories: 512, depth: 16,
+export const DOCTOR_LIMITS = Object.freeze({ notes: 1024, bytes: 32 * 1024 * 1024, directories: 512, depth: NOTE_DIRECTORY_DEPTH,
   items: 20, itemBytes: 512, related: 5, noteBytes: 8 * 1024, pageBytes: REVIEW_PAGE_BYTES, pageNodes: CONTROL_LIMITS.nodes * 0.8 });
 const CURSOR = new RegExp(CHECK_CURSOR_PATTERN);
 const PROJECT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;

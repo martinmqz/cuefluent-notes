@@ -49,6 +49,11 @@ or a newer Node 26 patch must be the Node the client launches; see
    [Archive verification](references/commands.md#verify-archived-references)
    reads only the archived files you approve. They stay outside the search
    model. No file moves or changes.
+7. If the activity log points to a note you plan to archive, keep identical
+   copies in both locations and ask **"Preview redirecting the 2026 log
+   links for meetings/trial.md to notes-archive/team."** Upgrade every
+   writer to 0.31.0 or later first. [Log link maintenance](references/commands.md#redirect-or-restore-activity-log-links)
+   can update or restore approved links while preserving the event history.
 
 Automatic tracking includes existing and new chats from their next prompt after
 it is enabled. Earlier history stays excluded, and explicit untrack opt-outs remain.
