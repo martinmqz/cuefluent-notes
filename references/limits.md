@@ -314,9 +314,10 @@ nor a modeled selection read or change desktop settings.
 ### Topic planning limits
 
 [Maintain by topic](commands.md#maintain-by-topic) uses the directory
-review limits above and the exact reviewed scope. The tool checks
-selected sections only for competing lookups. Dependency-only files,
-protected notes and logs cannot supply destinations or assignments.
+review limits above and the exact reviewed scope. Dependency-only and
+protected notes may contribute anonymous counts for existing selected
+terms. They cannot supply destinations or assignments. Logs never
+supply lookup competitors.
 
 - Supply up to 64 named topics, 128 selected paths to protect and
   256 routes. A destination accepts up to 128 distinct contributors.
@@ -328,7 +329,10 @@ protected notes and logs cannot supply destinations or assignments.
 - The section index accepts up to 250,000 sections and alias occurrences
   combined. Each JSON part allows 8 MiB. Reduce the scope on overflow
   and disclose the narrower coverage. Each serialized page fits 48 KiB.
-- Each lookup samples up to eight current and eight proposed competitors.
+- Each lookup samples up to eight visible current and eight proposed competitors.
+  The separate comparison of restricted sections allows 250,000 term
+  occurrences and 32 MiB of expanded UTF-8 text. If `competitorsPartial`
+  is true, all restricted counts are unknown and require review.
   Evidence locations come from the review's sample of up to 12 details
   per note. Report omitted counts. When `graphPartial` is true, treat
   relationship counts as incomplete.
@@ -347,7 +351,8 @@ and direct edits only.
   authored Markdown, 128 submitted document sources and a complete draft
   of at most 192 KiB including metadata. Existing source pages participate
   in the comparison. Ordinary writer limits apply to edits and additions.
-- Include up to 256 questions and 256 evidence mappings. In UTF-16 code
+- Include up to 128 ordinary choices plus 128 separate `protect` choices,
+  256 questions and 256 evidence mappings. In UTF-16 code
   units, queries allow 512, headings and facts 1,024, claims 2,048 and
   evidence locators 512. Section numbers start at one.
 - Term and reference comparisons each allow 250,000 entries and 32 MiB

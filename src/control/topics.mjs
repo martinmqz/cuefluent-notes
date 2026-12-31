@@ -2,10 +2,10 @@ import { fields } from '../client/control-server.mjs';
 import { normalizedText } from '../notes/markdown.mjs';
 import { buildTopicPlan } from '../notes/topics.mjs';
 import { targetKey } from '../processing/workspace.mjs';
-import { LIBRARY_REVIEW_SCHEMA, libraryArguments, relative } from './library-review.mjs';
+import { LIBRARY_REVIEW_SCHEMA, MAX_PROTECTED, libraryArguments, relative } from './library-review.mjs';
 import { comparisonCursor, comparisonPosition, invalid, items, line, object, ordinal, position, previewComparison, string } from './comparison.mjs';
 
-const MAX_TOPICS = 64, MAX_PROTECTED = 128, MAX_ROUTES = 256;
+const MAX_TOPICS = 64, MAX_ROUTES = 256;
 const kinds = ['decision', 'action', 'conflict', 'no-change'];
 const sourceFields = ['target', 'section', 'heading', 'kind', 'fact'];
 const guideFields = ['query', 'guideSection', 'guideHeading'];
@@ -18,7 +18,7 @@ export const TOPIC_SCHEMA = object({
   topics: { type: 'array', maxItems: MAX_TOPICS, items: object({ name: topicName, destination: target }),
     description: 'Unique topic names and their proposed relative Markdown destinations. Topics can share one exact path.' },
   protect: { type: 'array', maxItems: MAX_PROTECTED, items: target,
-    description: 'Selected notes to keep intact.' },
+    description: 'Selected notes to keep intact. Carry their protect choices into each guide comparison.' },
   routes: { type: 'array', maxItems: MAX_ROUTES, items: object({
     target, section: position, heading, kind: { type: 'string', enum: kinds }, fact: string(2048),
     topic: topicName, query: string(512), guideSection: position, guideHeading: heading,

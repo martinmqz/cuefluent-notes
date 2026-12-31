@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createControlBridge } from '../../src/client/control-server.mjs';
 import { previewConsolidation } from '../../src/control/consolidation.mjs';
 import { createDirectNoteTools } from '../../src/control/direct-notes.mjs';
-import { reviewLibrary } from '../../src/control/library-review.mjs';
+import { LIBRARY_REVIEW_SCHEMA, MAX_PROTECTED, reviewLibrary } from '../../src/control/library-review.mjs';
 import { REVIEW_PAGE_BYTES } from '../../src/control/review.mjs';
 import { maintainTopics, TOPIC_SCHEMA } from '../../src/control/topics.mjs';
 import { createProject } from '../../src/core/settings.mjs';
@@ -90,6 +90,79 @@ for (const saving of ['review', 'auto']) {
     assert.deepEqual(await tree(f.root), before);
   });
 }
+
+test('the guide handoff keeps protected and dependency competitors anonymous for terms and references', async t => {
+  const f = await fixture(t, { saving: 'auto' });
+  await f.write('logs/2026.md', '# Activity\n\n## Entries\n\nHistory.\n');
+  await f.write('peer.md', '# Restricted\n\n## Internal\n<!-- aliases: Index refresh, Recovery -->\n[Related](guide.md)\n');
+  const before = await tree(f.root);
+  for (const explicit of [true, false]) {
+    const call = await connect(f.store, explicit ? 'codex' : 'claude');
+    const review = await f.reviewed({ logs: true, ...(explicit ? {} : { targets: ['trial.md', 'guide.md'], dependencies: true }) });
+    const protect = explicit ? ['peer.md'] : [];
+    for (const query of ['Index refresh', 'Recovery']) {
+      const plan = await call({ ...review, topics: [topic], protect, routes: [{ ...decision, query }] });
+      assert.equal(plan.isError, false);
+      const page = plan.structuredContent;
+      assert.ok(Object.values(page.coverage).every(area => area.state === 'complete'));
+      assert.equal(page.status, 'needs-review');
+      const [route] = part(page, 'routes');
+      const known = query === 'Recovery';
+      assert.equal(route.otherOwners, known ? 1 : null);
+      assert.equal(page.counts.competingQueries, Number(known));
+      assert.equal(page.counts.uncheckedCompetitors, Number(!known));
+      assert.deepEqual(route.competitors, []);
+      const [{ decisions, questions, evidence }] = part(page, 'topics');
+      const content = guide.replace('## Recovery', '## Recovery\n<!-- aliases: Index refresh -->');
+      const candidate = { target: topic.destination, content, summary: 'Keep the recovery check.', expectedHash: hashBytes(guide) };
+      const response = await call({ ...review, decisions, questions, evidence, candidate }, 'cuefluent_preview_consolidation');
+      assert.equal(response.isError, false);
+      const preview = response.structuredContent;
+      assert.equal(preview.status, 'needs-review');
+      assert.doesNotMatch(JSON.stringify(response), /peer\.md|Restricted|Internal/);
+      const term = part(preview, 'terms').find(row => row.kind === 'term' && row.key === query.toLowerCase());
+      assert.equal(term.otherOwners, route.otherOwners);
+      if (explicit) {
+        const visible = await previewConsolidation(f.store,
+          { ...review, decisions: decisions.filter(d => d.target !== 'peer.md'), questions, evidence, candidate }, options);
+        assert.match(JSON.stringify(visible), /peer\.md/);
+        assert.notEqual(visible.proposal, preview.proposal);
+      }
+    }
+  }
+  assert.deepEqual(await tree(f.root), before);
+});
+
+test('protection is preview-only and never authorizes an edit, lookup target or citation', async t => {
+  const f = await fixture(t);
+  await f.write('peer.md', '# Internal\n\n## Private\nHidden.\n');
+  const review = await f.reviewed();
+  const page = await f.plan({ ...review, topics: [topic], protect: ['peer.md'], routes: [decision] });
+  const [{ decisions, questions, evidence }] = part(page, 'topics');
+  const protect = { target: 'peer.md', action: 'protect' };
+  assert.deepEqual(decisions[1], protect);
+  const candidate = { target: 'guide.md', content: guide, expectedHash: hashBytes(guide), summary: 'Test.' };
+  const input = { ...review, candidate, decisions, questions, evidence };
+  const preview = changes => previewConsolidation(f.store, { ...input, ...changes }, options);
+  await assert.rejects(reviewLibrary(f.store, { ...review, decisions }, options), invalid);
+  await assert.rejects(preview({ questions: [{ ...questions[0], expected: { ...questions[0].expected, target: 'peer.md' } }] }), invalid);
+  await assert.rejects(preview({ evidence: [{ ...evidence[0], target: 'peer.md' }] }), invalid);
+  for (const change of [{ target: 'guide.md' }, { target: 'trial.md' }, { target: 'missing.md' },
+    { target: 'logs/2026.md' }, { retain: true }, { destination: 'guide.md' }]) {
+    await assert.rejects(preview({ decisions: [decisions[0], { ...protect, ...change }] }), invalid);
+  }
+});
+
+test('preview reserves independent limits for contributors and protected paths', async () => {
+  const contributors = Array.from({ length: LIBRARY_REVIEW_SCHEMA.properties.decisions.maxItems },
+    (_, i) => ({ target: 'source-' + i + '.md', action: 'consolidate', destination: 'guide.md', retain: true }));
+  const protectedNotes = Array.from({ length: MAX_PROTECTED }, (_, i) => ({ target: 'keep-' + i + '.md', action: 'protect' }));
+  const preview = decisions => previewConsolidation(null, { projectId: 'demo', snapshot: 'a'.repeat(64) + ':' + 'b'.repeat(64),
+    candidate: { target: 'guide.md', content: guide, summary: 'Check bounds.' }, decisions }, options);
+  assert.equal((await preview([...contributors, ...protectedNotes])).state, 'unconfigured');
+  await assert.rejects(preview([...contributors, { target: 'extra.md', action: 'keep' }]), invalid);
+  await assert.rejects(preview([contributors[0], ...protectedNotes, { target: 'extra.md', action: 'protect' }]), invalid);
+});
 
 test('an inventory can be mapped to a new guide without a write or a change in review scope', async t => {
   const f = await fixture(t);
@@ -203,8 +276,8 @@ async function connect(store, client) {
     protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {},
   } });
   await protocol({ jsonrpc: '2.0', method: 'notifications/initialized' });
-  return async args => (await protocol({ jsonrpc: '2.0', id: ++id, method: 'tools/call',
-    params: { name: tool, arguments: args } })).result;
+  return async (args, name = tool) => (await protocol({ jsonrpc: '2.0', id: ++id, method: 'tools/call',
+    params: { name, arguments: args } })).result;
 }
 
 test('both hosts expose the same read-only plan, with no chat or save action', async t => {

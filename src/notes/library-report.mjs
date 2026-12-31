@@ -107,7 +107,7 @@ function scenario(files, decisions, baseline, single, coverage, scope, scan) {
     const source = known.get(key(target));
     if (!source?.selected || source.name !== target) invalid();
     choices.set(target, choice);
-    if (action === 'keep' || action === 'review') continue;
+    if (action === 'keep' || action === 'review' || action === 'protect') continue;
     if (source.analysis.log || source.analysis.gaps.length) invalid();
     if (action === 'consolidate') {
       if (single) invalid();

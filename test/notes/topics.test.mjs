@@ -141,12 +141,58 @@ test('protected material and dependency-only notes cannot supply routes, visible
   assert.equal(r.sections.length, 2);
   assert.equal(r.notes[0].evidence.incoming, 1);
   assert.deepEqual(r.routes[0].competitors, []);
-  assert.doesNotMatch(JSON.stringify(r), /restricted|Sensitive|Confidential|Private|Owner/);
+  assert.equal(r.routes[0].otherOwners, null);
+  assert.equal(r.counts.uncheckedCompetitors, 1);
+  assert.doesNotMatch(JSON.stringify(r), /restricted|Sensitive|Confidential|Private|"Owner"/);
   for (const f of [helper, task, annotated]) {
     assert.throws(() => plan(files, { ...input, topics: [{ ...topics[1], destination: f.name }] }), invalid);
     assert.throws(() => plan(files, { ...input, routes: [{ ...action, target: f.name, section: 1,
       heading: f === task ? 'Owner' : 'Private' }] }), invalid);
   }
+});
+
+test('restricted ownership counts sections only for existing selected keys, never guessed aliases', () => {
+  const source = note(meeting.name, '# Trial\n## Decisions\nTest on Friday.\n');
+  const peer = note('hidden.md', '# Internal\n## Ship\n<!-- aliases: SHÍP, Ship -->\nFirst.\n\n## Methods\n<!-- aliases: Ship -->\nSecond.\n');
+  const input = { topics: [topics[0]], routes: [decision] };
+  for (const selected of [true, false]) {
+    const args = { ...input, protect: selected ? [peer.name] : [] };
+    const files = [source, guide, { ...peer, selected }];
+    const r = plan(files, args);
+    assert.equal(r.status, 'needs-review');
+    assert.equal(r.counts.competingQueries, 1);
+    assert.equal(r.counts.uncheckedCompetitors, 0);
+    assert.equal(r.routes[0].otherOwners, 2);
+    assert.deepEqual(r.routes[0].competitors, []);
+    assert.doesNotMatch(JSON.stringify([r.sections, r.routes]), /hidden|Internal|Methods|SHÍP/);
+    const clean = plan([source, guide, note(peer.name, '# Internal\n## Methods\nNothing shared.\n', selected)], args);
+    assert.equal(clean.status, 'mapped');
+    assert.equal(clean.routes[0].otherOwners, 0);
+    const guessed = { ...args, routes: [{ ...decision, query: 'Internal / Methods' }] };
+    const hit = plan(files, guessed);
+    const miss = plan([source, guide, note(peer.name, '# Internal\n## Another\nNothing shared.\n', selected)], guessed);
+    assert.equal(hit.status, 'needs-review');
+    assert.equal(hit.routes[0].otherOwners, null);
+    assert.equal(hit.counts.uncheckedCompetitors, 1);
+    assert.deepEqual(hit.routes, miss.routes);
+    assert.equal(hit.status, miss.status);
+  }
+});
+
+test('limited scope and incomplete dependencies cannot clear unchecked lookups', () => {
+  const source = note(meeting.name, '# Trial\n## Decisions\nTest on Friday.\n');
+  const input = { topics: [topics[0]], routes: [{ ...decision, query: 'Unseen' }] };
+  const files = [source, guide];
+  assert.equal(plan(files, input).status, 'mapped');
+  const limited = plan(files, input, { targets: files.map(file => file.name), dependencies: true });
+  assert.equal(limited.status, 'needs-review');
+  assert.equal(limited.routes[0].otherOwners, null);
+  const coverage = { selection: complete, dependencies: { state: 'partial', reasons: ['note-limit'] }, logs: complete };
+  const partial = plan([...files, note('hidden.md', '# Internal\n## Ship\nAnother.\n', false)],
+    { ...input, routes: [decision] }, {}, { coverage });
+  assert.equal(partial.routes[0].otherOwners, null);
+  assert.equal(partial.counts.uncheckedCompetitors, 1);
+  assert.equal(partial.counts.competingQueries, 0);
 });
 
 test('an uninspected destination stays unknown, and collisions and invalid contributors fail closed', () => {

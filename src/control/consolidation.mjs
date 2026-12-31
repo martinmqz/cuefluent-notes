@@ -7,7 +7,7 @@ import { inspectLibraryScenario } from '../notes/library-report.mjs';
 import { compareTerms } from '../notes/consolidation-terms.mjs';
 import { compareReferences } from '../notes/consolidation-references.mjs';
 import { DIRECT_NOTE_BYTES, manifestFor } from './direct-draft.mjs';
-import { LIBRARY_REVIEW_SCHEMA, libraryArguments, relative } from './library-review.mjs';
+import { LIBRARY_REVIEW_SCHEMA, PREVIEW_DECISIONS, libraryArguments, relative } from './library-review.mjs';
 import { comparisonCursor, comparisonPosition, invalid, items, json, line, object, ordinal, position, previewComparison, string } from './comparison.mjs';
 
 const VERSION = 1;
@@ -18,7 +18,7 @@ export function consolidationSchema(candidate) {
   const target = LIBRARY_REVIEW_SCHEMA.properties.targets.items, heading = string(1024);
   return object({
     ...LIBRARY_REVIEW_SCHEMA.properties,
-    decisions: { ...LIBRARY_REVIEW_SCHEMA.properties.decisions, minItems: 1 },
+    decisions: PREVIEW_DECISIONS,
     candidate: object(candidate, ['target', 'content', 'summary']),
     questions: { type: 'array', maxItems: MAX_QUESTIONS, items: object({
       query: string(512), priority: { type: 'string', enum: priorities },
@@ -72,11 +72,10 @@ function parse(input) {
   const args = fields(input, ['projectId', 'snapshot', 'decisions', 'candidate'],
     [...Object.keys(LIBRARY_REVIEW_SCHEMA.properties), 'questions', 'evidence'], invalid);
   const { candidate: submitted, cursor, questions: lookups, evidence: mappings, ...context } = args;
-  const review = libraryArguments(context);
+  const review = libraryArguments(context, { consolidation: true });
   const candidate = candidateFor(submitted);
   const contributors = new Set();
   for (const decision of review.decisions) {
-    if (decision.action === 'archive-candidate') invalid();
     if (decision.action !== 'consolidate') continue;
     if (decision.destination !== candidate.target) invalid();
     contributors.add(decision.target);
@@ -142,6 +141,11 @@ export async function previewConsolidation(store, input, options = {}) {
 async function compare(scan, project, args, options) {
   const { review, candidate, questions, evidence, contributors } = args;
   const inspected = inspectLibraryScenario(scan, review.scope, review.decisions, false);
+  // Protection narrows the selected peers for both term and reference
+  // comparisons. Apply it before checking the edit and evidence targets.
+  for (const file of inspected.files) {
+    if (inspected.choices.get(file.name)?.action === 'protect') file.selected = false;
+  }
   const { files, leaving, coverage, forecast } = inspected;
   const existing = authorize(inspected, args);
   const { drafts } = await manifestFor(project, { ...candidate, requestId: randomUUID() }, options);

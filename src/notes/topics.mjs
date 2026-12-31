@@ -1,4 +1,5 @@
 import { fail } from '../core/errors.mjs';
+import { restrictedOwners, sectionTerms } from './consolidation-terms.mjs';
 import { inspectDestinations, inspectLibraryGraph, inspectLibraryScenario } from './library-report.mjs';
 import { normalizedText } from './markdown.mjs';
 import { NOTE_PROFILE } from './profile.mjs';
@@ -109,10 +110,10 @@ function indexSections(selected, guides) {
         group(answers, data.answer, owner);
         if (guides.has(target)) suggest(guideAnswers, data.answer, target);
       }
-      const keys = [data.heading, ...data.aliases.map(a => a.value)].map(normalizedText);
+      const keys = new Set();
+      for (const item of sectionTerms(data)) keys.add(normalizedText(item.value));
       if (data.topic && guides.has(target)) suggest(hints, normalizedText(data.topic), target);
-      if (data.topic) keys.push(normalizedText(data.topic + ' / ' + data.heading));
-      for (const key of new Set(keys)) {
+      for (const key of keys) {
         if (!key) continue;
         group(terms, key, owner);
         if (guides.has(target)) suggest(hints, key, target);
@@ -122,7 +123,7 @@ function indexSections(selected, guides) {
   return { terms, answers, hints, guideAnswers };
 }
 
-function routeDetails(routes, { selected, subjects, proposed, terms }, counts) {
+function routeDetails(routes, { selected, subjects, proposed, terms, others }, counts) {
   return routes.map(route => {
     if (route.kind !== 'decision') return route;
     const { destination } = subjects.get(route.topic);
@@ -135,12 +136,14 @@ function routeDetails(routes, { selected, subjects, proposed, terms }, counts) {
     const existingMatch = owners.some(intended);
     const competitors = owners.slice(0, 9).filter(o => !intended(o)).slice(0, 8);
     const omitted = owners.length - Number(existingMatch) - competitors.length;
+    const otherOwners = others.count(key);
     const peers = [...proposed.get(key).values()].filter(o => !intended(o));
     const proposedConflict = peers.length > 0;
-    if (proposedConflict || competitors.length) counts.competingQueries++;
+    if (otherOwners === null) counts.uncheckedCompetitors++;
+    if (proposedConflict || competitors.length || otherOwners > 0) counts.competingQueries++;
     if (guideMatch === 'changed') counts.changedHeadings++;
     return { ...route, destination, guideMatch, proposedConflict, proposedPeers: peers.slice(0, 8),
-      proposedOmitted: Math.max(0, peers.length - 8), existingMatch, competitors, omitted };
+      proposedOmitted: Math.max(0, peers.length - 8), existingMatch, competitors, omitted, otherOwners };
   });
 }
 
@@ -218,13 +221,19 @@ export function buildTopicPlan(scan, scope, { topics = [], protect = [], routes 
   for (const name of protect) if (!files.some(f => f.name === name && f.selected)) invalid();
   const { guides, subjects } = guideMap(files, scope, scan, coverage, topics, selected);
   const { assigned, proposed } = mapRoutes(routes, selected, subjects, guides);
-  // Keep dependency counts, but never expose protected peers or their terms.
-  const graph = inspectLibraryGraph(files.map(f => selected.has(f.name) ? f : { ...f, selected: false }),
-    new Set(), scan.archive, coverage);
-  const context = { files, routes, protectedNames, selected, guides, subjects, assigned, proposed, graph,
-    ...indexSections(selected, guides) };
+  // Carry protection into the stateless comparison with the other choices.
+  for (const guide of guides.values()) {
+    if (!guide.decisions.length) continue;
+    for (const target of protect) guide.decisions.push({ target, action: 'protect' });
+  }
+  const peers = files.map(f => selected.has(f.name) ? f : { ...f, selected: false });
+  const graph = inspectLibraryGraph(peers, new Set(), scan.archive, coverage);
+  const index = indexSections(selected, guides);
+  const others = proposed.size ? restrictedOwners(peers, scope, coverage,
+    key => proposed.has(key) && index.terms.has(key)) : null;
+  const context = { files, routes, protectedNames, selected, guides, subjects, assigned, proposed, graph, others, ...index };
   const counts = { protected: 0, unavailable: 0, mixedNotes: 0, mixedSections: 0, unmapped: 0, noChangeNotes: 0,
-    decisions: 0, actions: 0, conflicts: 0, changedHeadings: 0, competingQueries: 0, collidingNotes: 0,
+    decisions: 0, actions: 0, conflicts: 0, changedHeadings: 0, competingQueries: 0, uncheckedCompetitors: 0, collidingNotes: 0,
     unresolved: 0, unchecked: 0, unresolvedIncoming: 0, possibleIncoming: 0 };
   for (const { kind } of routes) {
     if (kind === 'decision') counts.decisions++;
@@ -239,9 +248,10 @@ export function buildTopicPlan(scan, scope, { topics = [], protect = [], routes 
   const scenario = { basis: 'inspected-files', original: baseline, retained: baseline,
     projectedFiles: unknown ? null : baseline.files + added };
   const needsReview = !routes.length || graph.partial || unknown || counts.actions || counts.conflicts || counts.unmapped ||
-    counts.unavailable || counts.competingQueries || counts.changedHeadings || counts.collidingNotes || counts.unresolved ||
+    counts.unavailable || counts.competingQueries || counts.uncheckedCompetitors || counts.changedHeadings || counts.collidingNotes || counts.unresolved ||
     counts.unchecked || counts.unresolvedIncoming || counts.possibleIncoming ||
     Object.values(coverage).some(c => c.state !== 'complete');
   return { summary: { status: needsReview ? 'needs-review' : 'mapped', counts, coverage, selection, skipped, scenario,
-    graphPartial: graph.partial, competitors: 'selected-only' }, parts };
+    graphPartial: graph.partial, competitors: counts.uncheckedCompetitors ? 'unchecked' : 'checked',
+    competitorsPartial: others?.partial ?? false }, parts };
 }

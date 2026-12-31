@@ -21,6 +21,7 @@ const archive = {
 };
 const date = { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' };
 const actions = ['keep', 'consolidate', 'archive-candidate', 'review'];
+const previewActions = [...actions.filter(action => action !== 'archive-candidate'), 'protect'];
 const decision = { type: 'object', required: ['target', 'action'], additionalProperties: false, properties: {
   target: name, action: { type: 'string', enum: actions },
   destination: { ...name, description: 'Required for consolidate. Exact relative Markdown name of the proposed summary. Reuse it to count one shared summary.' },
@@ -43,6 +44,13 @@ export const LIBRARY_REVIEW_SCHEMA = {
     decisions: { type: 'array', maxItems: 128, items: decision, description: 'Complete hypothetical selection. Omitted notes stay. No decisions are saved or applied.' },
     cursor: { type: 'string', maxLength: 134, pattern: '^[a-f0-9]{64}:[a-f0-9]{64}:[1-9][0-9]{0,3}$' },
   },
+};
+const choices = LIBRARY_REVIEW_SCHEMA.properties.decisions;
+export const MAX_PROTECTED = LIBRARY_REVIEW_SCHEMA.properties.targets.maxItems;
+export const PREVIEW_DECISIONS = {
+  type: 'array', minItems: 1, maxItems: choices.maxItems + MAX_PROTECTED,
+  description: `Up to ${choices.maxItems} ordinary choices and ${MAX_PROTECTED} protect choices. Preserve all protect choices from a topic plan.`,
+  items: { ...decision, properties: { ...decision.properties, action: { type: 'string', enum: previewActions } } },
 };
 const invalid = () => fail('LIBRARY_REVIEW_ARGUMENT', 'Use an exact library scope and choices for the inspected inventory.');
 const changed = () => fail('LIBRARY_REVIEW_CHANGED', 'Restart the review with the current inventory.');
@@ -74,10 +82,10 @@ function list(value, { minItems = 0, maxItems }, parse) {
   }
   return result;
 }
-function choice(input) {
+function choice(input, allowed) {
   const item = fields(input, decision.required, ['destination', 'retain'], invalid);
   const target = relative(item.target);
-  if (!actions.includes(item.action)) invalid();
+  if (!allowed.includes(item.action)) invalid();
   if (item.action !== 'consolidate') {
     if ('destination' in item || 'retain' in item) invalid();
     return { target, action: item.action };
@@ -102,7 +110,7 @@ function archiveScope(input) {
 
 /** Copy only advertised inert fields. The connector and the CLI share this
  * boundary, including when no private store is configured. */
-export function libraryArguments(input) {
+export function libraryArguments(input, { consolidation = false } = {}) {
   const { properties, required } = LIBRARY_REVIEW_SCHEMA;
   const args = fields(input, required, Object.keys(properties), invalid);
   for (const [key, rule] of Object.entries(properties)) {
@@ -122,7 +130,14 @@ export function libraryArguments(input) {
   if (args.from && args.to && args.from > args.to) invalid();
   if ('decisions' in args && !args.snapshot) invalid();
   const targets = 'targets' in args ? list(args.targets, properties.targets, relative) : undefined;
-  const decisions = 'decisions' in args ? list(args.decisions, properties.decisions, choice) : [];
+  const rules = consolidation ? PREVIEW_DECISIONS : choices;
+  const allowed = consolidation ? previewActions : actions;
+  const decisions = 'decisions' in args
+    ? list(args.decisions, rules, value => choice(value, allowed)) : [];
+  if (consolidation) {
+    const protectedCount = decisions.filter(d => d.action === 'protect').length;
+    if (protectedCount > MAX_PROTECTED || decisions.length - protectedCount > choices.maxItems) invalid();
+  }
   const { projectId, cursor, snapshot, folder, topic, id, from, to, dependencies = false, logs = false } = args;
   const scope = { projectId, folder, targets, topic, id, from, to, dependencies, logs };
   if ('archive' in args) scope.archive = archiveScope(args.archive);

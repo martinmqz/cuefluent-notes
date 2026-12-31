@@ -13,13 +13,44 @@ const counts = (initial = 0) => ({ before: initial, coexistence: initial, projec
 const usable = file => file.kind === 'note' && file.analysis && !file.analysis.log;
 const samePath = (a, b) => a?.topic === b.topic && a?.heading === b.heading;
 
-function *fields({ heading, topic, aliases }) {
+export function *sectionTerms({ heading, topic, aliases }) {
   yield { field: 'heading', literal: heading, value: heading };
   if (topic) {
     const path = topic + ' / ' + heading;
     yield { field: 'path', literal: path, value: path };
   }
   for (const { literal, value } of aliases) yield { field: 'alias', literal, value };
+}
+
+function termBudget(limit = NOTE_PROFILE.corpusNodes) {
+  let remaining = Math.min(limit, NOTE_PROFILE.corpusNodes), bytes = NOTE_PROFILE.bodyBytes;
+  return item => --remaining >= 0 && (bytes -= Buffer.byteLength(item.literal)) >= 0;
+}
+
+// Both comparisons count restricted sections only for terms that already
+// occur in visible originals. A guessed key must give the same result with
+// or without a hidden match, even when a filtered scan finds no peers.
+export function restrictedOwners(files, scope, coverage, hasOriginal, charge = termBudget()) {
+  const restricted = files.filter(file => !file.selected && usable(file));
+  const limited = scope.folder || scope.targets || scope.topic || scope.id || scope.from || scope.to || restricted.length;
+  const counts = new Map();
+  for (const file of restricted) {
+    for (const data of file.analysis.sections) {
+      const seen = new Set();
+      for (const item of sectionTerms(data)) {
+        if (!charge(item)) return { partial: true, count: () => null };
+        const key = normalizedText(item.value);
+        if (!key || seen.has(key) || !hasOriginal(key)) continue;
+        seen.add(key);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  function count(key) {
+    if ((coverage && coverage.dependencies.state !== 'complete') || (limited && !hasOriginal(key))) return null;
+    return counts.get(key) ?? 0;
+  }
+  return { partial: false, count };
 }
 
 function sectionRecord(owner) {
@@ -162,29 +193,21 @@ export function compareTerms({ files, candidate, leaving, contributors = leaving
   }
   for (const [index, question] of questions.entries())
     group(normalizedText(question.query)).questions.push({ index, ...question });
-  let remaining = Math.min(limit, NOTE_PROFILE.corpusNodes), bytes = NOTE_PROFILE.bodyBytes, nextId = 1;
+  const charge = termBudget(limit);
+  let nextId = 1;
   const edit = files.find(file => file.name === candidate.name);
   function index(file, affected) {
     const draft = file === candidate;
     const life = draft ? 'candidate' : file === edit ? 'original' : leaving.has(file.name) ? 'source' : 'retained';
     for (const [offset, data] of file.analysis.sections.entries()) {
       const owner = { target: file.name, section: offset + 1, life, data, prior: draft ? edit?.analysis.sections[offset] : null };
-      for (const item of fields(data)) {
+      for (const item of sectionTerms(data)) {
         // A long parent can expand across thousands of heading paths.
-        bytes -= Buffer.byteLength(item.literal);
-        if (--remaining < 0 || bytes < 0) return false;
+        if (!charge(item)) return false;
         const key = normalizedText(item.value);
         if (!key) continue;
         const entry = affected ? group(key) : groups.get(key);
         if (!entry) continue;
-        if (!file.selected) {
-          // A proposed alias or query must never authorize probing peers.
-          if (entry.hasOriginal && entry.last !== owner) {
-            entry.other++;
-            entry.last = owner;
-          }
-          continue;
-        }
         if (!draft) entry.hasOriginal = true;
         if (!owner.id) owner.id = nextId++;
         if (entry.members.at(-1)?.owner !== owner) entry.members.push({ owner, matches: [] });
@@ -200,15 +223,11 @@ export function compareTerms({ files, candidate, leaving, contributors = leaving
   // The contributor and draft comparisons have priority. Competitors get
   // only the remaining budget, and exhausting it cannot erase that work.
   const peers = notes.filter(file => file.selected && !affected(file));
-  const restricted = notes.filter(file => !file.selected);
-  if (!peers.every(file => index(file, false)) || !restricted.every(file => index(file, false)))
-    totals.partial = totals.needsReview = true;
-  const incompleteScope = coverage && coverage.dependencies.state !== 'complete';
-  const limited = scope.folder || scope.targets || scope.topic || scope.id || scope.from || scope.to || restricted.length;
+  const others = peers.every(file => index(file, false))
+    ? restrictedOwners(notes, scope, coverage, key => groups.get(key)?.hasOriginal, charge) : null;
+  if (!others || others.partial) totals.partial = totals.needsReview = true;
   for (const entry of groups.values()) {
-    // A new key in a limited scope stays unchecked even when the scan
-    // happened to find no restricted notes. Never expose partial counts.
-    if (totals.partial || incompleteScope || (limited && !entry.hasOriginal)) entry.other = null;
+    entry.other = totals.partial ? null : others.count(entry.key);
     if (!compareGroup(entry, totals, emit)) return incomplete();
   }
   return totals;

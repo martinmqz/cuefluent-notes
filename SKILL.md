@@ -140,7 +140,9 @@ subject or check what a meeting adds to existing guides.
    competing searches and limits of coverage. Let the user regroup
    subjects or protect a note and compare again. For a draft comparison,
    [preview one guide at a time](#preview-a-consolidation), retaining
-   every original. Report desktop search as unchecked.
+   every original and passing through all `protect` decisions. Flag
+   anonymous competitors and unchecked lookups separately. Report
+   desktop search as unchecked.
 
 Stop at the plan or preview. Neither authorizes a save, move, archive,
 repair, tracking, processing or change to search settings.

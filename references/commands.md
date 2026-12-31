@@ -233,7 +233,10 @@ For a group with decisions and a verified destination, pass its
 `decisions`, `questions` and `evidence` to the [consolidation preview](#preview-a-consolidation)
 with the original scope and snapshot. Add one complete `candidate` for
 that destination, including its inspected `expectedHash` for an edit.
-Keep every `retain: true`. Omit the topic plan's other fields.
+Keep every `retain: true` and every `protect` decision. For example,
+the plan above includes `{"target":"tasks/approval.md","action":"protect"}`
+in each guide's decisions. Dropping it makes that note an ordinary
+selected peer again. Omit the topic plan's other fields.
 
 ### Preview a consolidation
 
@@ -268,8 +271,12 @@ placeholder. Supply the complete decisions for one alternative.
 ```
 
 - Include one or more `consolidate` choices with the same destination.
-  Use `retain: true` for a mixed original. Other choices may be `keep` or
-  `review`. The destination cannot contribute to itself.
+  Use `retain: true` for a mixed original. Other choices may be `keep`,
+  `review` or `protect`. The destination cannot contribute to itself.
+  Only this preview accepts `protect` decisions. They keep selected
+  peers in anonymous counts and omit their term and reference details.
+  A protected note cannot be a contributor, destination, expected lookup
+  target or evidence source.
 - Supply direct-note content without a metadata header or request ID.
   A new target must be provably absent in the authorized inventory.
   For an edit, select the destination as well and include its inspected
